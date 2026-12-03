@@ -401,7 +401,8 @@ sudo dpkg-divert --local --rename --remove /usr/sbin/resolvconf   # revert; --re
 The restart cost ~2.4 s of tailnet;
 both units kept their listeners. A clean restart doesn't exercise it:
 `ExecStopPost=tailscaled --cleanup` restores the backup first. A **boot** is
-the risk, so re-run the `dns: \[` check after one.
+the risk; the patching knob's `getent hosts` health check catches one at
+post-boot verification.
 
 ## Token vocabulary
 

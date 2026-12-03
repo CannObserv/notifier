@@ -30,6 +30,9 @@ health curl -sf -m5 "http://$(tailscale ip -4):9000/health" | jq -e '.environmen
 health curl -sf -m5 "http://$(tailscale ip -4):9000/ready" | jq -e '.environment == "production" and .database == "notifier"'
 health curl -sf -m5 "http://$(tailscale ip -4):9001/health" | jq -e '.environment == "development" and .database == "notifier_dev"'
 health curl -sf -m5 "http://$(tailscale ip -4):9001/ready" | jq -e '.environment == "development" and .database == "notifier_dev"'
+# Apprise's public egress, by name: none of the above resolves one, and a
+# tailscaled start that keeps no upstream leaves them all green (#190).
+health getent hosts api.mailgun.net hooks.slack.com
 
 # notifier_test is captured too: 8 MB, and an exception would need renewing.
 datastore postgres postgresql@16-main notifier notifier_dev notifier_test
