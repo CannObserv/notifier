@@ -11,7 +11,7 @@ dependencies = [
     # else's packaging.
     "pydantic>=2.14.4,<3",
     "python-json-logger>=4.2.0,<5",
-    "uvicorn>=0.54.0,<0.55",
+    "uvicorn>=0.55.0,<0.56",
     # Capped at the minor, not the house-style next major: SQLAlchemy breaks
     # in its X.Y series, each with its own migration guide (2.1 moved every
     # async dialect onto a new adapter), so each minor gets its own reviewed
