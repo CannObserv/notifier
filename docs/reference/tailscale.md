@@ -391,9 +391,14 @@ sudo journalctl -u tailscaled -b | grep dns-read-os-config-failed  # not in stat
 dpkg-divert --list | grep resolvconf   # the mitigation, below
 ```
 
-**Mitigated 2026-12-03 (#190):** `dpkg-divert --local --rename --divert
-/usr/sbin/resolvconf.disabled-by-cannobserv --add /usr/sbin/resolvconf`, then
-restart tailscaled (`--remove` reverts). The restart cost ~2.4 s of tailnet;
+**Mitigated 2026-12-03 (#190)**, then `systemctl restart tailscaled`:
+
+```bash
+sudo dpkg-divert --local --rename --divert /usr/sbin/resolvconf.disabled-by-cannobserv --add /usr/sbin/resolvconf
+sudo dpkg-divert --local --rename --remove /usr/sbin/resolvconf   # revert; --rename is not the default
+```
+
+The restart cost ~2.4 s of tailnet;
 both units kept their listeners. A clean restart doesn't exercise it:
 `ExecStopPost=tailscaled --cleanup` restores the backup first. A **boot** is
 the risk, so re-run the `dns: \[` check after one.
