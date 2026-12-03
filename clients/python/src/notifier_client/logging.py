@@ -8,16 +8,30 @@ traffic don't accidentally leak the X-API-Key.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
+from typing import Any
 
 
 class RedactingFilter(logging.Filter):
-    """Filter that masks the X-API-Key value in log messages and args.
+    """Filter that masks the X-API-Key value in a log record's message and args.
 
-    Best-effort: only scrubs string ``record.msg`` and string entries in
-    ``record.args``. Non-string ``msg`` values (e.g. an exception object passed
-    via ``logger.error(exc)``) and nested structures (dicts, tuples, custom
-    objects) pass through unredacted. Use this filter as a guardrail for the
-    common case, not as a guaranteed redactor for every logging shape.
+    Covered: ``record.msg`` and each entry of ``record.args``, whether the args
+    are positional or a mapping. Each is matched by its ``str()``, so a key
+    inside an ``httpx2.URL``, an exception or a nested structure is masked
+    like one in a plain string.
+
+    A value whose text holds the key is replaced by that text, masked. Every
+    other value is left as the object it was, so an ``int`` formatted with
+    ``%d`` still formats.
+
+    Not covered — a guardrail for the logged request line, not a guarantee for
+    every logging shape:
+
+    - anything but the key verbatim: an encoded, truncated or hashed copy;
+    - a value whose ``repr()`` shows the key and whose ``str()`` does not, when
+      it is formatted with ``%r``;
+    - the keys of mapping args, as opposed to their values;
+    - ``exc_info`` tracebacks, ``stack_info`` and fields passed as ``extra``.
     """
 
     def __init__(self, api_key: str | None) -> None:
@@ -28,13 +42,20 @@ class RedactingFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         if self._api_key is None or self._mask is None:
             return True
-        if isinstance(record.msg, str) and self._api_key in record.msg:
-            record.msg = record.msg.replace(self._api_key, self._mask)
-        if record.args:
-            record.args = tuple(self._scrub(a) for a in record.args)  # type: ignore[assignment]
+        record.msg = self._scrub(record.msg)
+        if isinstance(record.args, Mapping):
+            record.args = {name: self._scrub(value) for name, value in record.args.items()}
+        elif record.args:
+            record.args = tuple(self._scrub(value) for value in record.args)
         return True
 
-    def _scrub(self, value):
-        if isinstance(value, str) and self._api_key in value:
-            return value.replace(self._api_key, self._mask)
-        return value
+    def _scrub(self, value: Any) -> Any:
+        """``value`` with the key masked, or ``value`` itself if it holds no key."""
+        try:
+            text = value if isinstance(value, str) else str(value)
+        except Exception:
+            # Raising here would raise inside the caller's logger.info(...).
+            return value
+        if self._api_key not in text:
+            return value
+        return text.replace(self._api_key, self._mask)
