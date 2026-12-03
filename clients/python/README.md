@@ -119,7 +119,7 @@ retry = RetryConfig(
     backoff_base=0.25,  # exponential: base * 2^(attempt-1)
     retry_on=frozenset({500, 502, 503, 504}),  # default
     honor_retry_after=True,  # honor 429 Retry-After header
-    retry_on_network_error=True,  # retry httpx2.TransportError (timeouts, conn errors)
+    retry_on_network_error=True,  # retry a RequestError raised before the response arrives
 )
 async with NotifierClient(
     base_url=...,
@@ -153,8 +153,9 @@ except RateLimited as e:
 
 A network failure is not a `NotifierError`. It raises `RequestError`: the
 connection was refused or dropped, the call timed out, or the body would not
-decode. Connection failures and timeouts are retried first, where the call is
-retried at all.
+decode. A failure before the response arrives is retried first, where the call
+is retried at all. A failure while its body is being read, a stall or a body
+that won't decode, is raised at once.
 
 ```python
 from notifier_client import NotifierError, RequestError
