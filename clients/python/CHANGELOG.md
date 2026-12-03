@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 — 2026-12-03
 
 Nothing here needs a change in a consumer: every `except` clause written for 0.4.0 still matches (CannObserv/notifier#179, #180).
 
