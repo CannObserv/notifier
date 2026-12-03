@@ -36,6 +36,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.sha }}
+  # PRs by branch, main by SHA, so no main run is dropped pending: ci.yml (#194).
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
