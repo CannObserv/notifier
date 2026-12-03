@@ -304,6 +304,18 @@ def test_import_less_allowlist_has_no_entry_that_is_imported(name):
     )
 
 
+def test_starlette_is_a_declared_runtime_dependency():
+    """The ASGI framework under fastapi serves every request, and nothing here
+    imports it, so neither the importer check nor its mirror asks for it.
+    Undeclared, Dependabot's version updates never see it: 1.7.0 → 1.10.0
+    arrived only because #144 went looking (#196)."""
+    names = {canonicalize_name(req.name) for req in runtime_requirements()}
+    assert "starlette" in names, (
+        "starlette is not in [project.dependencies], so Dependabot proposes "
+        "none of its bumps; they reach the lock only when fastapi's do."
+    )
+
+
 @cache
 def imported_modules() -> tuple[tuple[str, tuple[str, ...]], ...]:
     """Third-party top-level modules imported anywhere in IMPORT_AREAS.
