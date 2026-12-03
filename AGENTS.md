@@ -20,10 +20,10 @@ Python ≥3.12, uv, pytest, ruff.
 
 ## Continuous Integration
 
-`.github/workflows/ci.yml` runs `lint`, `test`, and `migrations` on every push
-to main, on PRs, on manual dispatch, and daily at 11:41 UTC. `sdk-staleness.yml` runs on push, PRs and
-manual dispatch (no schedule) when `src/api/**`, `scripts/dump_openapi.py`, `clients/python/**`,
-or the root `pyproject.toml`/`uv.lock` changes. `audit.yml` runs `uv audit`
+`.github/workflows/ci.yml` runs `lint`, `test`, and `migrations` on push to
+main, PRs, manual dispatch and daily at 11:41 UTC. `sdk-staleness.yml` runs on
+all but the schedule when `src/api/**`, `scripts/dump_openapi.py`,
+`clients/python/**`, or the root `pyproject.toml`/`uv.lock` changes. `audit.yml` runs `uv audit`
 over both locks on push, PRs and daily (#103).
 
 Never re-derive these from the YAML:
