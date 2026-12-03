@@ -27,7 +27,7 @@ def _httpx2_request_record(url: httpx2.URL) -> logging.LogRecord:
 
 
 def test_filter_masks_api_key_in_message():
-    flt = RedactingFilter(api_key="nk_supersecret123")
+    flt = RedactingFilter(api_key=KEY)
     record = logging.LogRecord(
         name="x",
         level=logging.INFO,
@@ -38,23 +38,23 @@ def test_filter_masks_api_key_in_message():
         exc_info=None,
     )
     flt.filter(record)
-    assert "nk_supersecret123" not in record.getMessage()
+    assert KEY not in record.getMessage()
     assert "nk_***" in record.getMessage()
 
 
 def test_filter_masks_in_args():
-    flt = RedactingFilter(api_key="nk_supersecret123")
+    flt = RedactingFilter(api_key=KEY)
     record = logging.LogRecord(
         name="x",
         level=logging.INFO,
         pathname="",
         lineno=0,
         msg="key: %s",
-        args=("nk_supersecret123",),
+        args=(KEY,),
         exc_info=None,
     )
     flt.filter(record)
-    assert "nk_supersecret123" not in record.getMessage()
+    assert KEY not in record.getMessage()
 
 
 def test_filter_no_op_when_no_key():
@@ -171,7 +171,7 @@ async def test_the_readme_logger_is_the_one_sdk_traffic_is_logged_on(httpx2_wire
     """
     assert 'logging.getLogger("httpx2").addFilter(RedactingFilter(' in README.read_text()
     logger = logging.getLogger("httpx2")
-    seen = _Seen(api_key="nk_supersecret123")
+    seen = _Seen(api_key=KEY)
     logger.addFilter(seen)
     caplog.set_level(logging.INFO, logger="httpx2")
     try:
