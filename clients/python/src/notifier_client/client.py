@@ -154,6 +154,9 @@ class NotifierClient:
             RateLimited: 429 after retries are exhausted.
             ServerError: 5xx after retries are exhausted.
             NotifierError: Any other 4xx (e.g. 404 for unknown channel/template).
+            RequestError: No usable response came back (connection, timeout,
+                undecodable body), after retries where the call is retried.
+                Not a ``NotifierError``. Every method here can raise it.
         """
         resolved_key = resolve_idempotency_key(idempotency_key)
         body = DispatchRequest(

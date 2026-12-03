@@ -1,9 +1,12 @@
 """Typed exception hierarchy for notifier-client.
 
-All exceptions inherit ``NotifierError``. Code that catches notifier issues
-generically can catch ``NotifierError``; code that wants to react differently
-to auth, validation, rate-limit, or server failures catches the specific
-subclass.
+Every error the server answered with inherits ``NotifierError``. Code that
+catches notifier issues generically can catch ``NotifierError``; code that
+wants to react differently to auth, validation, rate-limit, or server failures
+catches the specific subclass.
+
+A request that got no usable answer raises ``RequestError`` instead, which is
+not a ``NotifierError``.
 """
 
 from __future__ import annotations
@@ -11,6 +14,17 @@ from __future__ import annotations
 import httpx2
 
 from notifier_client.retry_after import parse_retry_after
+
+#: Raised when a request got no usable response: a refused or dropped
+#: connection, a timeout, a body that would not decode. Catch this name so that
+#: your code never has to import the HTTP library (#179).
+#:
+#: It is httpx2's own class under the SDK's name, never a wrapper, so an
+#: ``except httpx2.HTTPError`` or ``except httpx2.TransportError`` written for
+#: 0.4.0 still matches what the SDK raises. It is deliberately not a
+#: ``NotifierError``: consumers handle "the server said no" and "nothing came
+#: back" in different branches, and neither clause may catch the other's errors.
+RequestError = httpx2.RequestError
 
 
 class NotifierError(Exception):

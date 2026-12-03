@@ -10,6 +10,7 @@ from notifier_client.errors import (
     AuthError,
     NotifierError,
     RateLimited,
+    RequestError,
     ServerError,
     ValidationError,
 )
@@ -51,6 +52,7 @@ __all__ = [
     "PreviewResponse",
     "RateLimited",
     "RedactingFilter",
+    "RequestError",
     "RetryConfig",
     "ServerError",
     "TemplateOut",

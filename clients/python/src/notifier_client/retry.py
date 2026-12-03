@@ -55,7 +55,8 @@ class RetryTransport(httpx2.AsyncBaseTransport):
         wrapper to skip retries on ``POST /dispatch`` without an idempotency key.
 
         The transport never raises notifier-typed errors; it returns the final
-        response (or re-raises the final ``httpx2.TransportError`` on exhaustion).
+        response (or re-raises the final ``httpx2.TransportError`` on exhaustion,
+        which callers catch as ``notifier_client.RequestError``).
 
         Note: relies on the request body being a re-readable buffer, which is
         true for ``client.request(json=...)``. Streaming bodies would be consumed
