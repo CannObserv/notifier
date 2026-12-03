@@ -28,7 +28,11 @@ RequestError = httpx2.RequestError
 
 
 class NotifierError(Exception):
-    """Base class for all notifier-client errors."""
+    """Base class for every error the server answered with.
+
+    A request with no usable response raises ``RequestError`` instead, which
+    this class does not catch.
+    """
 
     def __init__(
         self,
