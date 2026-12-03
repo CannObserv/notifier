@@ -38,7 +38,12 @@ T = TypeVar("T")
 
 
 class NotifierClient:
-    """Async client for the notifier service."""
+    """Async client for the notifier service.
+
+    Every method, the sub-clients' included, raises a ``NotifierError`` for an
+    error the server answered with, and ``RequestError`` when no usable
+    response came back. ``RequestError`` is not a ``NotifierError``.
+    """
 
     def __init__(
         self,
@@ -155,8 +160,7 @@ class NotifierClient:
             ServerError: 5xx after retries are exhausted.
             NotifierError: Any other 4xx (e.g. 404 for unknown channel/template).
             RequestError: No usable response came back (connection, timeout,
-                undecodable body), after retries where the call is retried.
-                Not a ``NotifierError``. Every method here can raise it.
+                undecodable body), after retries when ``idempotency_key`` is set.
         """
         resolved_key = resolve_idempotency_key(idempotency_key)
         body = DispatchRequest(
@@ -198,6 +202,7 @@ class NotifierClient:
                 ``exc.response.json()["detail"]["channel_ids"]`` names them.
             AuthError: 401 or 403.
             ServerError: 5xx.
+            RequestError: No usable response came back. Never retried.
         """
         return await self._typed_request(
             "POST",
