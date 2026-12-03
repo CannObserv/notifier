@@ -6,6 +6,13 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.165.0,<0.166",
+    # The ASGI framework under fastapi; nothing here imports it. Declared so
+    # Dependabot proposes its bumps as their own PRs: undeclared, 1.7.0 ->
+    # 1.10.0 reached the lock only because #144 went looking (#196). The floor
+    # is the tested version. fastapi caps no starlette version, so a 2.0 PR
+    # resolves on its own. The cap couples the other way: a fastapi that needs
+    # starlette >=2 gets no Dependabot PR at all until this line moves.
+    "starlette>=1.10.0,<2",
     # Every model in src/api/schemas/ imports it. Arrived transitively via
     # fastapi (>=2.9.0) until #32 — a floor for our own code set by someone
     # else's packaging.
@@ -72,8 +79,8 @@ filterwarnings = [
     # `imghdr` import anywhere else, ours included, still fails (#112, CR 13).
     "ignore:'imghdr' is deprecated:DeprecationWarning:apprise.utils.pgp",
     # A UserWarning subclass, so the DeprecationWarning entry above misses it
-    # (#144). Starlette arrives through fastapi, so its deprecations arrive
-    # without a PR of their own.
+    # (#144). Its bumps get their own Dependabot PRs since #196, but a fastapi
+    # bump that raises fastapi's floor still moves it, with no starlette PR.
     "error::starlette.exceptions.StarletteDeprecationWarning",
 ]
 
