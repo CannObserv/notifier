@@ -703,6 +703,14 @@ def concurrency_of(workflow: Path, context: dict) -> tuple[str, bool]:
     return render(concurrency["group"], context), bool(cancels)
 
 
+def test_render_stringifies_as_github_does():
+    """Null renders as '' and booleans lowercase, so a group's text here is
+    the text GitHub would compare, not Python's 'None' or 'True'."""
+    assert render("w-${{ github.head_ref }}", {}) == "w-"
+    assert render("${{ github.event_name == 'push' }}", {"github.event_name": "push"}) == "true"
+    assert render("${{ github.event_name == 'push' }}", {"github.event_name": "x"}) == "false"
+
+
 @GROUPED_WORKFLOWS
 @pytest.mark.parametrize("first", MAIN_EVENTS)
 @pytest.mark.parametrize("second", MAIN_EVENTS)
