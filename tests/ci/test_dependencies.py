@@ -92,9 +92,12 @@ IMPORT_LESS = {
             "which alembic itself loads"
         ),
         "httpx": (
-            "transport behind fastapi.testclient.TestClient, which only "
-            "tests/conftest.py constructs. The SDK runs on httpx2 since 0.4.0 "
-            "(#141) and declares it itself; nothing here covers the SDK"
+            "scripts/rotate_key.py's verification probes, which run against "
+            "production, so test_every_imported_module_is_declared holds it to "
+            "the runtime table. "
+            "The suite also uses it as the ASGI transport (AsyncClient with "
+            "ASGITransport). fastapi.testclient runs on the dev group's httpx2 "
+            "instead (#144), and the SDK declares its own httpx2 (#141)"
         ),
     }.items()
 }

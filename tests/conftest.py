@@ -1,4 +1,4 @@
-"""Shared test fixtures — async database session and FastAPI TestClient."""
+"""Shared test fixtures — async database session and an httpx AsyncClient on the app."""
 
 import hashlib
 import http.server
