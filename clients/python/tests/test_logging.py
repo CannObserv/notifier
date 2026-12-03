@@ -1,4 +1,5 @@
 import logging
+from collections import defaultdict
 from pathlib import Path
 
 import httpx2
@@ -95,6 +96,22 @@ def test_filter_masks_in_mapping_args_and_keeps_them_a_mapping():
     record = _record("key: %(key)s status: %(status)d", ({"key": KEY, "status": 200},))
     RedactingFilter(api_key=KEY).filter(record)
     assert record.getMessage() == "key: nk_*** status: 200"
+
+
+def test_filter_leaves_args_without_the_key_as_the_callers_object():
+    """A ``defaultdict`` rebuilt as a ``dict`` fails on the key it would have defaulted."""
+    args = defaultdict(lambda: "-", {"a": "x"})
+    record = _record("%(a)s %(b)s", (args,))
+    RedactingFilter(api_key=KEY).filter(record)
+    assert record.args is args
+    assert record.getMessage() == "x -"
+
+
+def test_filter_leaves_positional_args_without_the_key_as_the_same_tuple():
+    record = _httpx2_request_record(httpx2.URL("http://t.local/health"))
+    args = record.args
+    RedactingFilter(api_key=KEY).filter(record)
+    assert record.args is args
 
 
 def test_filter_masks_inside_a_nested_arg():
