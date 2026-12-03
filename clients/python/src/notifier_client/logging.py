@@ -22,7 +22,9 @@ class RedactingFilter(logging.Filter):
 
     A value whose text holds the key is replaced by that text, masked. Every
     other value is left as the object it was, so an ``int`` formatted with
-    ``%d`` still formats.
+    ``%d`` still formats. The args container is replaced only when one of its
+    values held the key, and a mapping is then rebuilt as a plain ``dict``;
+    otherwise it stays the caller's own, a ``defaultdict`` included.
 
     Not covered — a guardrail for the logged request line, not a guarantee for
     every logging shape:
@@ -44,9 +46,13 @@ class RedactingFilter(logging.Filter):
             return True
         record.msg = self._scrub(record.msg)
         if isinstance(record.args, Mapping):
-            record.args = {name: self._scrub(value) for name, value in record.args.items()}
+            scrubbed = {name: self._scrub(value) for name, value in record.args.items()}
+            if any(scrubbed[name] is not value for name, value in record.args.items()):
+                record.args = scrubbed
         elif record.args:
-            record.args = tuple(self._scrub(value) for value in record.args)
+            masked = tuple(self._scrub(value) for value in record.args)
+            if any(new is not old for new, old in zip(masked, record.args, strict=True)):
+                record.args = masked
         return True
 
     def _scrub(self, value: Any) -> Any:
