@@ -152,3 +152,18 @@ def test_each_endpoint_asserts_its_own_environment(knob: dict, port: int, path: 
 def test_tailscale_is_followed_and_held(knob: dict) -> None:
     assert {(o["origin"], o["policy"]) for o in knob["origin"]} == {("Tailscale", "follow")}
     assert "tailscale" in {h["step"] for h in knob["hold"]}
+
+
+#: Apprise's public egress, by name. A tailscaled start that keeps no upstream
+#: fails these while every tailnet check, and so /health, stays green (#190).
+PUBLIC_NAMES = ("api.mailgun.net", "hooks.slack.com")
+
+
+def test_a_health_check_resolves_public_egress(knob: dict) -> None:
+    lines = [
+        h["command"]
+        for h in knob["health"]
+        if h["command"].startswith("getent hosts ")
+        and all(name in h["command"].split() for name in PUBLIC_NAMES)
+    ]
+    assert len(lines) == 1
