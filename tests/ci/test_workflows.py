@@ -132,14 +132,6 @@ def test_ci_also_covers_pull_requests_and_manual_runs(ci):
     assert "workflow_dispatch" in on
 
 
-def test_ci_never_cancels_a_run_on_main(ci):
-    """Superseding a PR run is free; superseding main's loses that commit's
-    only signal, and on this VM main is what is deployed."""
-    concurrency = ci["concurrency"]
-    assert "github.event_name == 'pull_request'" in str(concurrency["cancel-in-progress"])
-    assert "github.head_ref || github.ref" in concurrency["group"]
-
-
 def test_ci_takes_read_only_permissions(ci):
     """`statuses: read` is the attest job's, to read `gate/local` (#182).
     Unlisted keys are none, so it must be named; nothing here writes."""
@@ -480,6 +472,13 @@ _STRING = re.compile(r"('(?:[^']|'')*')")
 _PATH = re.compile(r"\b[A-Za-z_][\w-]*(?:\.[\w-]+)+")
 
 
+def _unwrap(expression: str) -> str:
+    expression = expression.strip()
+    if expression.startswith("${{") and expression.endswith("}}"):
+        expression = expression[3:-2]
+    return expression
+
+
 def evaluate_if(expression: str, context: dict, *, upstream_ok: bool = True) -> bool:
     """Evaluate a GitHub Actions `if:` against a flat context, as Python.
 
@@ -490,11 +489,19 @@ def evaluate_if(expression: str, context: dict, *, upstream_ok: bool = True) -> 
     condition with a clause in the wrong branch of an ||; this asks the
     condition the questions the brief asks of it.
     """
-    expression = expression.strip()
-    if expression.startswith("${{") and expression.endswith("}}"):
-        expression = expression[3:-2]
+    expression = _unwrap(expression)
     if not any(fn in expression for fn in STATUS_FUNCTIONS):
         expression = f"success() && ({expression})"
+    return bool(evaluate(expression, context, upstream_ok=upstream_ok))
+
+
+def evaluate(expression: str, context: dict, *, upstream_ok: bool = True):
+    """The value of a GitHub Actions expression, not just its truth.
+
+    Python's `and`/`or` return an operand, as GitHub's `&&`/`||` do, so
+    `github.head_ref || github.sha` yields the SHA when head_ref is ''.
+    """
+    expression = _unwrap(expression)
     parts = []
     for i, part in enumerate(_STRING.split(expression)):
         if i % 2:
@@ -512,7 +519,12 @@ def evaluate_if(expression: str, context: dict, *, upstream_ok: bool = True) -> 
         "always": lambda: True,
         "cancelled": lambda: False,
     }
-    return bool(eval("".join(parts).replace("\n", " "), {"__builtins__": {}}, namespace))
+    return eval("".join(parts).replace("\n", " "), {"__builtins__": {}}, namespace)
+
+
+def render(template: str, context: dict) -> str:
+    """A string with `${{ … }}` interpolations, as GitHub renders it."""
+    return re.sub(r"\$\{\{(.*?)\}\}", lambda m: str(evaluate(m.group(1), context)), template)
 
 
 REPO = "CannObserv/notifier"
@@ -655,3 +667,73 @@ def test_lint_and_migrations_run_on_every_commit(ci, job_name):
     deploy, which is what the job exists to prevent."""
     job = ci["jobs"][job_name]
     assert "if" not in job and "needs" not in job, f"{job_name} must not wait on or skip for attest"
+
+
+# --- Concurrency (#194) -------------------------------------------------------
+#
+# A concurrency group holds one running run and at most ONE pending run.
+# `cancel-in-progress: false` protects only the running one: a third arrival
+# cancels the pending run and takes its place. Grouped by ref, three quick
+# pushes to main cost the middle commit its only CI run (f140cb2, 2026-12-03,
+# cancelled with 0 jobs). So each main SHA gets its own group, and a PR keeps
+# one group per branch, where superseding the older run is the point.
+
+GROUPED_WORKFLOWS = pytest.mark.parametrize(
+    "workflow", [CI, STALENESS, AUDIT], ids=["ci", "staleness", "audit"]
+)
+MAIN_EVENTS = ("push", "schedule", "workflow_dispatch")
+SHA_A, SHA_B = "a" * 40, "b" * 40
+
+
+def run_context(event_name: str, sha: str, *, head_ref: str = "") -> dict:
+    """What a run's `concurrency:` sees. head_ref is '' off pull_request."""
+    pr = event_name == "pull_request"
+    return {
+        "github.workflow": "W",
+        "github.event_name": event_name,
+        "github.ref": "refs/pull/7/merge" if pr else "refs/heads/main",
+        "github.sha": sha,
+        "github.head_ref": head_ref,
+    }
+
+
+def concurrency_of(workflow: Path, context: dict) -> tuple[str, bool]:
+    concurrency = load(workflow)["concurrency"]
+    cancels = evaluate(str(concurrency["cancel-in-progress"]), context)
+    return render(concurrency["group"], context), bool(cancels)
+
+
+@GROUPED_WORKFLOWS
+@pytest.mark.parametrize("first", MAIN_EVENTS)
+@pytest.mark.parametrize("second", MAIN_EVENTS)
+def test_two_main_commits_never_share_a_concurrency_group(workflow, first, second):
+    """Sharing one lets a third run replace a pending one: that commit then
+    has no CI result, and on this VM main is what is deployed. The schedule
+    matters as much as a push: since #182 it is an attested commit's only
+    clean-runner `test`."""
+    group_a, _ = concurrency_of(workflow, run_context(first, SHA_A))
+    group_b, _ = concurrency_of(workflow, run_context(second, SHA_B))
+    assert group_a != group_b
+
+
+@GROUPED_WORKFLOWS
+@pytest.mark.parametrize("event_name", MAIN_EVENTS)
+def test_nothing_on_main_cancels_a_run_in_progress(workflow, event_name):
+    _, cancels = concurrency_of(workflow, run_context(event_name, SHA_A))
+    assert not cancels
+
+
+@GROUPED_WORKFLOWS
+def test_a_new_pr_push_supersedes_the_last(workflow):
+    """Same branch, new head: one group, and the older run is cancelled."""
+    old = concurrency_of(workflow, run_context("pull_request", SHA_A, head_ref="feature"))
+    new = concurrency_of(workflow, run_context("pull_request", SHA_B, head_ref="feature"))
+    assert old[0] == new[0]
+    assert new[1], "a PR push must cancel its branch's run in progress"
+
+
+@GROUPED_WORKFLOWS
+def test_prs_on_different_branches_do_not_supersede_each_other(workflow):
+    one, _ = concurrency_of(workflow, run_context("pull_request", SHA_A, head_ref="one"))
+    two, _ = concurrency_of(workflow, run_context("pull_request", SHA_A, head_ref="two"))
+    assert one != two
