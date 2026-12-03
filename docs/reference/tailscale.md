@@ -373,6 +373,31 @@ hardening is **not** in effect here, because Tailscale's resolver replaced it.
 The alternative, rejected at the time, was `--accept-dns=false` plus an
 `/etc/hosts` pin.
 
+### Triage: public names SERVFAIL, tailnet names resolve
+
+The cause is the `systemd-resolved` package's `/usr/sbin/resolvconf` shim,
+installed here though the service is masked. A tailscaled start that finds its
+own `/etc/resolv.conf` takes the shim for openresolv and keeps no upstream
+(CannObserv/power-map#944; standard: CannObserv/provisioner#250).
+
+**Silent here:** `/health` and `/ready` stay green and callers still reach the
+API, while every Apprise send fails. Every channel failing at once: check this.
+
+```bash
+sudo journalctl -u tailscaled -b | grep 'dns: \['
+#   failing: dns: [rc=resolvconf resolvconf=openresolv ret=openresolv]
+#   healthy: dns: [rc=unknown ret=direct]
+sudo journalctl -u tailscaled -b | grep dns-read-os-config-failed  # not in status --json
+dpkg-divert --list | grep resolvconf   # the mitigation, below
+```
+
+**Mitigated 2026-12-03 (#190):** `dpkg-divert --local --rename --divert
+/usr/sbin/resolvconf.disabled-by-cannobserv --add /usr/sbin/resolvconf`, then
+restart tailscaled (`--remove` reverts). The restart cost ~2.4 s of tailnet;
+both units kept their listeners. A clean restart doesn't exercise it:
+`ExecStopPost=tailscaled --cleanup` restores the backup first. A **boot** is
+the risk, so re-run the `dns: \[` check after one.
+
 ## Token vocabulary
 
 | Token | Direction | Where |
