@@ -34,9 +34,13 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.head_ref || github.sha }}
   # Supersede PR runs; never cancel a run on main. On this single-VM setup
   # main is the deployed code, so cancelling costs that commit its only signal.
+  # A group holds one pending run, and cancel-in-progress: false never
+  # protects that one: a third arrival replaces it (#194). So a PR groups by
+  # branch (head_ref, set only on PRs) and everything on main by SHA, where
+  # no two commits ever share a group.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
