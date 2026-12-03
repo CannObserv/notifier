@@ -522,9 +522,22 @@ def evaluate(expression: str, context: dict, *, upstream_ok: bool = True):
     return eval("".join(parts).replace("\n", " "), {"__builtins__": {}}, namespace)
 
 
+def as_github_string(value) -> str:
+    """GitHub's string coercion: null is '', booleans are lowercase."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return str(value).lower()
+    return str(value)
+
+
 def render(template: str, context: dict) -> str:
     """A string with `${{ … }}` interpolations, as GitHub renders it."""
-    return re.sub(r"\$\{\{(.*?)\}\}", lambda m: str(evaluate(m.group(1), context)), template)
+    return re.sub(
+        r"\$\{\{(.*?)\}\}",
+        lambda m: as_github_string(evaluate(m.group(1), context)),
+        template,
+    )
 
 
 REPO = "CannObserv/notifier"
