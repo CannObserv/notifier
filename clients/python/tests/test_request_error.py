@@ -17,6 +17,7 @@ import notifier_client
 from notifier_client import NotifierClient, NotifierError, RetryConfig
 
 HTTP_LIBRARIES = {"httpx", "httpx2", "httpcore", "httpcore2"}
+README = Path(__file__).resolve().parents[1] / "README.md"
 
 
 @pytest.fixture
@@ -57,6 +58,10 @@ def test_request_error_and_notifier_error_never_catch_each_other():
 
 def test_request_error_is_exported():
     assert "RequestError" in notifier_client.__all__
+
+
+def test_the_readme_example_catches_it_by_the_sdks_name():
+    assert "from notifier_client import NotifierError, RequestError" in README.read_text()
 
 
 def test_this_module_never_imports_the_http_library():

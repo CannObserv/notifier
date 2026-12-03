@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+Nothing here needs a change in a consumer: every `except` clause written for 0.4.0 still matches (CannObserv/notifier#179, #180).
+
+### Added
+- **`notifier_client.RequestError` is the thing to catch for a network failure.** A call raises it when no usable response came back: the connection was refused or dropped, the call timed out, or the body would not decode. Catch it in place of `httpx2.HTTPError` or `httpx2.TransportError` and your code no longer imports the HTTP library. A project that declares `httpx2` only for that clause can then drop it. Adopting the name is optional: it is httpx2's `RequestError` itself, not a wrapper, so the clauses you have keep matching. It is not a `NotifierError`, and neither catches the other's errors. If you catch `httpx2.TransportError` today, `RequestError` is wider: it also catches `httpx2.DecodingError`, a body that fails to decode, which the SDK doesn't retry (CannObserv/notifier#179).
+
+### Changed
+- The server runs apprise 2.3.0 (was 2.2.0, CannObserv/notifier#187). No response schema moved. What a consumer can see through `client.apprise`:
+  - `list_plugins()` lists 6 more plugin schemas (173 → 179): `acs`, `awswhatsapp`, `bale`, `instagram`, `notifyapp` and `opsimates`. None was removed.
+  - In `get_plugin`, `slack` gains a third variant at index 2, with no required tokens. Indexes 0 and 1 are as they were, so `assemble`'s `variant_index` still picks the same template. `jsons`, `xmls`, `forms`, `apprises` and `synologys` gain a `path` token, and `pushplus` gains `target_topic` and `target_user`. `vapid`'s `subscriber` token is typed `email`, where it was `string`.
+
+### Fixed
+- `RedactingFilter` masks the API key inside a log message or argument that isn't a string. httpx2 logs the request URL as an `httpx2.URL` object, so a key inside a URL passed through unmasked; httpx did the same. No SDK call leaked a key this way, because the SDK sends it in a header and the request line doesn't carry headers. A message or argument that doesn't hold the key is left as the object it was, so nothing changes in how other records format (CannObserv/notifier#180).
+- `RedactingFilter` no longer breaks a record logged with mapping arguments, as in `logger.info("%(status)s", {"status": ...})`. It rebuilt the mapping as a tuple, and the record then failed to format (CannObserv/notifier#180).
+- The README and the filter's docstring now say what the filter covers and what it doesn't: `exc_info` tracebacks, `extra` fields, and any copy of the key that isn't verbatim.
+
+### Unchanged
+- The server's API. No route, request body or response schema changed, and `notifier_client.generated` is identical to 0.4.0's.
+- Every `NotifierClient` and sub-client method keeps its signature and return type. Every name in `notifier_client.__all__` and `notifier_client.types` is still there.
+- What the SDK raises, and when. `RequestError` names a class the SDK already raised. Retry, `Retry-After`, idempotency and error-mapping semantics are identical to 0.4.0, and so are the runtime dependencies.
+
 ## 0.4.0 — 2026-11-16
 
 The SDK moves from httpx to [httpx2](https://github.com/pydantic/httpx2), Pydantic's maintained fork of httpx 0.28.1, the version 0.3.x pinned. The fork renamed the package, its logger and `httpcore`, and left the API as it was. Every `NotifierClient` method, argument and return type is unchanged. What a consumer changes is where its own code names httpx (CannObserv/notifier#141).

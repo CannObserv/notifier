@@ -151,11 +151,36 @@ except RateLimited as e:
     log.warning("notifier rate-limited; back off for %s", e.retry_after_seconds)
 ```
 
-A network failure is not a `NotifierError`. Once retries are exhausted the SDK
-re-raises the HTTP library's own exception, and since 0.4.0 that library is
-[httpx2](https://github.com/pydantic/httpx2): catch `httpx2.HTTPError` (or
-`httpx2.TransportError`). An `except httpx.HTTPError` written for 0.3.x no
-longer matches, and nothing fails to tell you so.
+A network failure is not a `NotifierError`. It raises `RequestError`: the
+connection was refused or dropped, the call timed out, or the body would not
+decode. Connection failures and timeouts are retried first, where the call is
+retried at all.
+
+```python
+from notifier_client import NotifierError, RequestError
+
+try:
+    await client.dispatch(...)
+except NotifierError as e:  # the server answered, and the answer was an error
+    ...
+except RequestError as e:  # no usable response came back
+    ...
+```
+
+Neither clause catches the other's errors, so keep both.
+
+Catch `RequestError` and your code never imports the HTTP library. The name is
+the SDK's to keep: if the library under it changes again, your `except` clause
+doesn't. Today it is [httpx2](https://github.com/pydantic/httpx2)'s
+`RequestError`, the same class under the SDK's name, so an `except
+httpx2.HTTPError` or `except httpx2.TransportError` written for 0.4.0 still
+matches. `httpx2.TransportError` is the narrower of the three: it misses a body
+that fails to decode. An `except httpx.HTTPError` written for 0.3.x matches
+nothing, and nothing fails to tell you so.
+
+One case is neither. A response that arrives intact but isn't JSON, such as a
+proxy's HTML page served with a 200, raises `json.JSONDecodeError`, a
+`ValueError`.
 
 ### Logging
 
@@ -167,6 +192,16 @@ from notifier_client import RedactingFilter
 
 logging.getLogger("httpx2").addFilter(RedactingFilter(api_key="nk_..."))
 ```
+
+The filter masks the key wherever it appears verbatim in the text of the
+record's message or of an argument. That includes arguments that aren't
+strings, such as the `httpx2.URL` on httpx2's request line. A message or
+argument that doesn't hold the key is passed through as the object it was.
+
+It is a guardrail for that request line, not a guarantee. It doesn't read
+`exc_info` tracebacks or fields passed as `extra`, and it won't recognise an
+encoded or truncated copy of the key. The SDK sends the key in a header, which
+the request line doesn't carry.
 
 ## Development
 
