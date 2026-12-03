@@ -37,6 +37,11 @@ dev = [
     "pytest>=9.2.0,<10",
     "pytest-asyncio>=1.5.0,<2",
     "pytest-cov>=7.1.0,<8",
+    # starlette.testclient's transport. It imports httpx2 first and falls back
+    # to httpx with a StarletteDeprecationWarning (#144). Nothing here imports
+    # it directly: tests/ci/test_testclient.py imports fastapi.testclient.
+    # The floor is the SDK's locked, tested version.
+    "httpx2>=2.16.2,<3",
     # tests/ci/ parses pyproject.toml's own specifiers (#30). Present
     # transitively, but declared here because the tests import it directly.
     "packaging>=26.4,<27",
@@ -66,6 +71,10 @@ filterwarnings = [
     # and warns. Upstream, unfixed as of 2.1.0 (#111). Scoped to that module, so an
     # `imghdr` import anywhere else, ours included, still fails (#112, CR 13).
     "ignore:'imghdr' is deprecated:DeprecationWarning:apprise.utils.pgp",
+    # A UserWarning subclass, so the DeprecationWarning entry above misses it
+    # (#144). Starlette arrives through fastapi, so its deprecations arrive
+    # without a PR of their own.
+    "error::starlette.exceptions.StarletteDeprecationWarning",
 ]
 
 [tool.ruff]
