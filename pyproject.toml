@@ -39,7 +39,7 @@ dev = [
     "pytest-cov>=7.1.0,<8",
     # tests/ci/ parses pyproject.toml's own specifiers (#30). Present
     # transitively, but declared here because the tests import it directly.
-    "packaging>=26.3,<27",
+    "packaging>=26.4,<27",
     # tests/ci/ parses .github/workflows/*.yml. Available transitively via
     # pre-commit, but declared here because the tests import it directly.
     "pyyaml>=6.0.4,<7",
