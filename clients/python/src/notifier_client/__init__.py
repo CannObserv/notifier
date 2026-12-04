@@ -8,6 +8,7 @@ version of the server it was generated from. Enforced by the repo's
 from notifier_client.client import NotifierClient
 from notifier_client.errors import (
     AuthError,
+    MalformedResponse,
     NotifierError,
     RateLimited,
     RequestError,
@@ -45,6 +46,7 @@ __all__ = [
     "DispatchAttemptOutStatus",
     "DispatchOut",
     "DispatchOutStatus",
+    "MalformedResponse",
     "NotifierClient",
     "NotifierError",
     "PluginDetail",

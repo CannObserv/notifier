@@ -46,6 +46,18 @@ class NotifierError(Exception):
         self.response = response
 
 
+class MalformedResponse(NotifierError):
+    """A 2xx the SDK can't use: unparseable, the wrong shape, or empty.
+
+    Something answered, but not with what the method expects, as when a proxy
+    or captive portal serves an HTML page with a 200, or ``base_url`` points
+    at the wrong service. ``.status_code`` and ``.response`` say what came
+    back. ``__cause__`` is the parser's exception, where there was one.
+
+    Never retried: a dispatch answered this way may already have landed.
+    """
+
+
 class AuthError(NotifierError):
     """401 or 403 — invalid or missing API key."""
 
