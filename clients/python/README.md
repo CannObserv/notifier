@@ -49,10 +49,15 @@ See [`CHANGELOG.md`](CHANGELOG.md) for version history.
 
 ## Usage
 
+notifier listens on the cohort's tailnet only, with no public URL. From a
+tailnet node, `base_url` is `http://notifier:9000` for production, or
+`http://notifier:9001` for development: the endpoint that accepts
+`development`-marked keys.
+
 ```python
 from notifier_client import NotifierClient
 
-async with NotifierClient(base_url="https://notifier.exe.xyz", api_key="nk_...") as client:
+async with NotifierClient(base_url="http://notifier:9000", api_key="nk_...") as client:
     ch = await client.channels.create(name="ops", apprise_url="slack://...")
     print(ch.id, ch.apprise_url_masked)
 
@@ -132,12 +137,24 @@ async with NotifierClient(
 
 ### Errors
 
-All SDK errors inherit `NotifierError`. Catch the base, or branch on the typed subclass:
+A call that doesn't succeed raises one of two names, in one of three cases:
+
+1. **The server answered with an error**, or with a redirect: `NotifierError`,
+   or one of its typed subclasses.
+2. **Something answered with a 2xx the SDK can't use**: `MalformedResponse`,
+   a `NotifierError`. That's a body that won't parse or is the wrong shape,
+   such as a proxy's or captive portal's HTML page served with a 200, a body
+   missing where one is required, or one present where none is.
+3. **No usable response came back**: `RequestError`, which is *not* a
+   `NotifierError`.
+
+Catch the base, or branch on the typed subclass:
 
 ```python
 from notifier_client import (
     AuthError,  # 401, 403
-    NotifierError,  # base — also catches 404 and other 4xx
+    MalformedResponse,  # a 2xx the SDK can't parse; never retried
+    NotifierError,  # base — also catches 404, other 4xx, and any 3xx
     RateLimited,  # 429 after retries are exhausted; carries .retry_after_seconds
     ServerError,  # 5xx after retries are exhausted
     ValidationError,  # 422; carries .field_path and .section
@@ -152,8 +169,8 @@ except RateLimited as e:
 ```
 
 A network failure is not a `NotifierError`. It raises `RequestError`: the
-connection was refused or dropped, the call timed out, or the body would not
-decode. A failure before the response arrives is retried first, where the call
+connection was refused or dropped, the call timed out, or the body's content
+encoding (gzip, say) would not decode. A failure before the response arrives is retried first, where the call
 is retried at all. A failure while its body is being read, a stall or a body
 that won't decode, is raised at once.
 
@@ -162,7 +179,7 @@ from notifier_client import NotifierError, RequestError
 
 try:
     await client.dispatch(...)
-except NotifierError as e:  # the server answered, and the answer was an error
+except NotifierError as e:  # an answer came back, and it wasn't a usable success
     ...
 except RequestError as e:  # no usable response came back
     ...
@@ -179,9 +196,11 @@ matches. `httpx2.TransportError` is the narrower of the three: it misses a body
 that fails to decode. An `except httpx.HTTPError` written for 0.3.x matches
 nothing, and nothing fails to tell you so.
 
-One case is neither. A response that arrives intact but isn't JSON, such as a
-proxy's HTML page served with a 200, raises `json.JSONDecodeError`, a
-`ValueError`.
+`MalformedResponse` carries `.status_code` and `.response` like any
+`NotifierError`, and the parser's exception, where there was one, as
+`__cause__`. It is never retried, `idempotency_key` or not: a dispatch
+answered this way may already have landed, so resend under the same key if
+you resend at all.
 
 ### Logging
 
