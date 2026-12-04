@@ -285,13 +285,23 @@ class NotifierClient:
             raise _malformed(response, f"empty response body, expected {expect.name}")
         try:
             return expect.parse(response.json())
-        except (KeyError, TypeError, ValueError, AttributeError) as exc:
-            raise _malformed(response, f"malformed response body, expected {expect.name}") from exc
+        # RecursionError: json.loads on deeply nested input. The exception's
+        # type goes in the message, so a fault in the SDK's own parsing reads
+        # as one; its text can quote the body, so it stays in __cause__.
+        except (KeyError, TypeError, ValueError, AttributeError, RecursionError) as exc:
+            raise _malformed(
+                response,
+                f"malformed response body, expected {expect.name}",
+                cause=type(exc).__name__,
+            ) from exc
 
 
-def _malformed(response: httpx2.Response, message: str) -> MalformedResponse:
+def _malformed(
+    response: httpx2.Response, message: str, *, cause: str | None = None
+) -> MalformedResponse:
+    detail = f"HTTP {response.status_code}" + (f"; {cause}" if cause else "")
     return MalformedResponse(
-        f"{message} (HTTP {response.status_code})",
+        f"{message} ({detail})",
         status_code=response.status_code,
         response=response,
     )

@@ -200,6 +200,20 @@ async def test_json_of_the_wrong_type_is_malformed_with_a_type_error_as_cause(ca
     assert isinstance(exc.__cause__, TypeError)
 
 
+async def test_json_nested_past_the_recursion_limit_is_malformed():
+    depth = 100_000
+    response = httpx2.Response(200, content=b"[" * depth + b"]" * depth)
+    exc = await _raised(_health, response)
+    assert type(exc) is MalformedResponse
+    assert isinstance(exc.__cause__, RecursionError)
+
+
+async def test_the_message_names_the_parser_error_but_not_its_text():
+    """Its type points at the fault; its text can quote the body, so it stays in __cause__."""
+    exc = await _raised(_dispatch, _json(200, {}))
+    assert str(exc) == "malformed response body, expected DispatchOut (HTTP 200; KeyError)"
+
+
 async def test_a_list_item_of_the_wrong_shape_is_malformed():
     exc = await _raised(_channels_list, _json(200, [{"id": "01HA"}]))
     assert type(exc) is MalformedResponse

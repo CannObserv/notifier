@@ -15,6 +15,7 @@ Each moved case, measured on 0.4.1:
 - **A 2xx JSON body of the wrong shape raises `MalformedResponse`.** It used to raise whatever the parser hit: `KeyError` from `dispatch()` on `{}`, and `KeyError`, `TypeError` or `ValueError` from a list method given an object or a malformed item.
 - **`health()` and `ready()` on an empty 2xx raise `MalformedResponse`** instead of returning `{}`. So does a JSON value that isn't an object.
 - **A delete answered with a 2xx body raises `MalformedResponse`** instead of returning `None`. A 204, or an empty 200, still returns `None`.
+- **A `NotifierError` handler can no longer assume `.response` holds notifier's JSON error body.** For a 3xx, or a `MalformedResponse`, `e.response.json()` can raise inside the handler. Check `e.status_code >= 400` before reading it, or catch the decode error, as status's `_detail_channel_ids` already does.
 - **What this moves in the cohort's consumers:**
   - **status:** the three probes, `check_endpoint`, `check_template` and `known_channel_ids`, catch no `NotifierError`.
     - A 3xx or an empty 2xx from `health()` used to come back as `{}` and was reported as an environment mismatch. It now escapes `check_endpoint`.
@@ -30,7 +31,7 @@ Each moved case, measured on 0.4.1:
   - It is never retried, whatever the `idempotency_key`: a dispatch answered this way may already have landed.
 
 ### Changed
-- The `empty response body, expected …` message now ends with the status, as in `(HTTP 200)`.
+- The `empty response body, expected …` message now ends with the status, as in `(HTTP 200)`. A body that won't parse says so, followed by the status and the parser exception's type, as in `malformed response body, expected DispatchOut (HTTP 200; KeyError)`. The exception's text stays in `__cause__`, because it can quote the body.
 
 ### Fixed
 - A 3xx no longer comes back as a success (above).

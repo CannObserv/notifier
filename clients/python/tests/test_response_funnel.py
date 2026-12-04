@@ -4,7 +4,11 @@ Before 0.5.0, five methods checked ``status_code >= 400`` themselves and three
 parsed the body raw, so each copy could drift: a 3xx came back as a success and
 an unparseable body escaped as the parser's exception. This test fails if any
 code in the package, ``generated/`` aside, reads a status code or a body
-anywhere but the two functions allowed to.
+anywhere but the functions allowed to.
+
+It flags reads, not just comparisons: ``s = response.status_code`` followed by
+``if s >= 400`` is the same check, as are ``is_success``, ``raise_for_status``
+and ``json.loads(response.text)``.
 """
 
 import ast
@@ -17,7 +21,24 @@ PACKAGE = Path(notifier_client.__file__).parent
 #: (module, function) pairs that may read a response's status or body.
 ALLOWED = {
     ("client.py", "_request"),  # the funnel: status check, then parse
+    ("client.py", "_malformed"),  # copies the status onto the error it builds
     ("errors.py", "error_from_response"),  # reads an error body to map it
+    ("retry.py", "_should_retry"),  # the transport retries on status alone
+}
+
+#: Attributes of an httpx2 response that read its status or its body.
+RESPONSE_READS = {
+    "status_code",
+    "is_success",
+    "is_error",
+    "is_redirect",
+    "is_informational",
+    "is_client_error",
+    "is_server_error",
+    "raise_for_status",
+    "json",
+    "text",
+    "content",
 }
 
 
@@ -28,19 +49,19 @@ def _modules() -> list[Path]:
 
 
 def _reads(tree: ast.AST) -> list[tuple[int, str]]:
-    """The lines in ``tree`` that call ``.json()`` or compare a ``.status_code``."""
+    """The lines in ``tree`` that read a response's status or body, or decode JSON."""
     found = []
     for node in ast.walk(tree):
+        # Load only: NotifierError.__init__ *stores* a status_code.
         if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "json"
+            isinstance(node, ast.Attribute)
+            and isinstance(node.ctx, ast.Load)
+            and node.attr in RESPONSE_READS
         ):
-            found.append((node.lineno, ".json()"))
-        if isinstance(node, ast.Compare) and any(
-            isinstance(n, ast.Attribute) and n.attr == "status_code" for n in ast.walk(node)
-        ):
-            found.append((node.lineno, "status_code comparison"))
+            found.append((node.lineno, f".{node.attr}"))
+        name = node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", None)
+        if name in {"loads", "load"}:
+            found.append((node.lineno, "json.loads"))
     return found
 
 
@@ -75,4 +96,20 @@ def test_the_guard_sees_what_it_guards():
         for fn in ast.walk(client)
         if isinstance(fn, ast.AsyncFunctionDef) and fn.name == "_request"
     )
-    assert {what for _, what in _reads(funnel)} == {".json()", "status_code comparison"}
+    assert {".status_code", ".content", ".json"} <= {what for _, what in _reads(funnel)}
+
+
+def test_the_guard_catches_a_check_split_across_an_assignment():
+    sneaky = ast.parse(
+        "s = response.status_code\n"
+        "if s >= 400:\n"
+        "    raise E\n"
+        "body = json.loads(response.text)\n"
+        "response.raise_for_status()\n"
+    )
+    assert {what for _, what in _reads(sneaky)} == {
+        ".status_code",
+        ".text",
+        "json.loads",
+        ".raise_for_status",
+    }

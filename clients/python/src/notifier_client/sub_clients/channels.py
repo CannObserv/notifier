@@ -84,6 +84,10 @@ class ChannelsAPI:
 
         Not auto-retried — DELETE is non-idempotent at the resource level
         (a 5xx may have already deleted the row; retrying would 404).
+
+        Raises ``MalformedResponse`` for a 2xx that carries a body, which is
+        not the 204 this expects. The delete may have happened all the same:
+        check with ``get`` before trying again.
         """
         await self._client._request(
             "DELETE",
