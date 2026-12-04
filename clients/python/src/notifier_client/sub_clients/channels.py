@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from notifier_client.errors import error_from_response
+from notifier_client.expect import EMPTY, list_of, typed
 from notifier_client.generated.models.channel_create import ChannelCreate
 from notifier_client.generated.models.channel_update import ChannelUpdate
 from notifier_client.generated.types import UNSET, Unset
@@ -23,10 +23,9 @@ class ChannelsAPI:
 
     async def list(self) -> list[ChannelOut]:
         """GET /api/v1/channels — all channels owned by the calling tenant."""
-        response = await self._client._http.request("GET", "/api/v1/channels")
-        if response.status_code >= 400:
-            raise error_from_response(response)
-        return [ChannelOut.from_dict(item) for item in response.json()]
+        return await self._client._request(
+            "GET", "/api/v1/channels", expect=list_of(ChannelOut), retry_safe=True
+        )
 
     async def create(
         self,
@@ -41,20 +40,20 @@ class ChannelsAPI:
             apprise_url=apprise_url,
             channel_hint=channel_hint,
         ).to_dict()
-        return await self._client._typed_request(
+        return await self._client._request(
             "POST",
             "/api/v1/channels",
-            model=ChannelOut,
+            expect=typed(ChannelOut),
             json=body,
             retry_safe=False,
         )
 
     async def get(self, channel_id: str) -> ChannelOut:
         """GET /api/v1/channels/{id}."""
-        return await self._client._typed_request(
+        return await self._client._request(
             "GET",
             f"/api/v1/channels/{segment(channel_id)}",
-            model=ChannelOut,
+            expect=typed(ChannelOut),
             retry_safe=True,
         )
 
@@ -72,10 +71,10 @@ class ChannelsAPI:
             apprise_url=apprise_url,
             channel_hint=channel_hint,
         ).to_dict()
-        return await self._client._typed_request(
+        return await self._client._request(
             "PATCH",
             f"/api/v1/channels/{segment(channel_id)}",
-            model=ChannelOut,
+            expect=typed(ChannelOut),
             json=body,
             retry_safe=False,
         )
@@ -86,19 +85,18 @@ class ChannelsAPI:
         Not auto-retried — DELETE is non-idempotent at the resource level
         (a 5xx may have already deleted the row; retrying would 404).
         """
-        response = await self._client._http.request(
+        await self._client._request(
             "DELETE",
             f"/api/v1/channels/{segment(channel_id)}",
-            extensions={"notifier_no_retry": True},
+            expect=EMPTY,
+            retry_safe=False,
         )
-        if response.status_code >= 400:
-            raise error_from_response(response)
 
     async def send_test(self, channel_id: str) -> ChannelTestResponse:
         """POST /api/v1/channels/{id}/test — fire a test notification."""
-        return await self._client._typed_request(
+        return await self._client._request(
             "POST",
             f"/api/v1/channels/{segment(channel_id)}/test",
-            model=ChannelTestResponse,
+            expect=typed(ChannelTestResponse),
             retry_safe=False,
         )

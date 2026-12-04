@@ -88,7 +88,10 @@ def _empty(status: int) -> httpx2.Response:
 
 
 def _json(status: int, body: Any) -> httpx2.Response:
-    return httpx2.Response(status, json=body)
+    # Serialized here: httpx2.Response(json=None) sends no body, not ``null``.
+    return httpx2.Response(
+        status, content=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+    )
 
 
 async def _raised(call: Call, response: httpx2.Response, *, retry=NO_RETRY) -> BaseException:

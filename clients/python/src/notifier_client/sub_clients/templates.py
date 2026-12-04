@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from notifier_client.errors import error_from_response
+from notifier_client.expect import EMPTY, list_of, typed
 from notifier_client.generated.models.template_create import TemplateCreate
 from notifier_client.generated.models.template_create_sample_variables_type_0 import (
     TemplateCreateSampleVariablesType0,
@@ -39,10 +39,9 @@ class TemplatesAPI:
 
     async def list(self) -> list[TemplateOut]:
         """GET /api/v1/templates — all templates owned by the calling tenant."""
-        response = await self._client._http.request("GET", "/api/v1/templates")
-        if response.status_code >= 400:
-            raise error_from_response(response)
-        return [TemplateOut.from_dict(item) for item in response.json()]
+        return await self._client._request(
+            "GET", "/api/v1/templates", expect=list_of(TemplateOut), retry_safe=True
+        )
 
     async def create(
         self,
@@ -73,20 +72,20 @@ class TemplatesAPI:
             sample_variables=sv,
             tags=tags,
         ).to_dict()
-        return await self._client._typed_request(
+        return await self._client._request(
             "POST",
             "/api/v1/templates",
-            model=TemplateOut,
+            expect=typed(TemplateOut),
             json=body,
             retry_safe=False,
         )
 
     async def get(self, template_id: str) -> TemplateOut:
         """GET /api/v1/templates/{id}."""
-        return await self._client._typed_request(
+        return await self._client._request(
             "GET",
             f"/api/v1/templates/{segment(template_id)}",
-            model=TemplateOut,
+            expect=typed(TemplateOut),
             retry_safe=True,
         )
 
@@ -120,10 +119,10 @@ class TemplatesAPI:
             sample_variables=sv,
             tags=tags,
         ).to_dict()
-        return await self._client._typed_request(
+        return await self._client._request(
             "PATCH",
             f"/api/v1/templates/{segment(template_id)}",
-            model=TemplateOut,
+            expect=typed(TemplateOut),
             json=body,
             retry_safe=False,
         )
@@ -134,13 +133,12 @@ class TemplatesAPI:
         Not auto-retried — DELETE is non-idempotent at the resource level
         (a 5xx may have already deleted the row; retrying would 404).
         """
-        response = await self._client._http.request(
+        await self._client._request(
             "DELETE",
             f"/api/v1/templates/{segment(template_id)}",
-            extensions={"notifier_no_retry": True},
+            expect=EMPTY,
+            retry_safe=False,
         )
-        if response.status_code >= 400:
-            raise error_from_response(response)
 
     async def preview(
         self,
@@ -155,10 +153,10 @@ class TemplatesAPI:
         else:
             vars_field = UNSET
         body = TemplatePreviewRequest(variables=vars_field).to_dict()
-        return await self._client._typed_request(
+        return await self._client._request(
             "POST",
             f"/api/v1/templates/{segment(template_id)}/preview",
-            model=TemplatePreviewResponse,
+            expect=typed(TemplatePreviewResponse),
             json=body,
             retry_safe=False,
         )

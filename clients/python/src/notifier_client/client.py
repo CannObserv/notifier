@@ -12,11 +12,12 @@ file an issue with a use case.
 from __future__ import annotations
 
 from types import TracebackType
-from typing import Any, TypeVar
+from typing import Any
 
 import httpx2
 
-from notifier_client.errors import NotifierError, error_from_response
+from notifier_client.errors import MalformedResponse, error_from_response
+from notifier_client.expect import JSON_OBJECT, Expect, typed
 from notifier_client.generated.models.dispatch_request import DispatchRequest
 from notifier_client.generated.models.dispatch_request_metadata import DispatchRequestMetadata
 from notifier_client.generated.models.dispatch_request_variables import DispatchRequestVariables
@@ -34,15 +35,15 @@ from notifier_client.sub_clients.channels import ChannelsAPI
 from notifier_client.sub_clients.templates import TemplatesAPI
 from notifier_client.types import DispatchOut, PreviewResponse
 
-T = TypeVar("T")
-
 
 class NotifierClient:
     """Async client for the notifier service.
 
-    Every method, the sub-clients' included, raises a ``NotifierError`` for an
-    error the server answered with, and ``RequestError`` when no usable
-    response came back. ``RequestError`` is not a ``NotifierError``.
+    Every method, the sub-clients' included, raises a ``NotifierError`` when
+    an answer came back that isn't a success it can use: any status outside
+    2xx, or a ``MalformedResponse`` for a 2xx it can't parse. It raises
+    ``RequestError`` when no usable response came back. ``RequestError`` is not
+    a ``NotifierError``.
     """
 
     def __init__(
@@ -96,9 +97,11 @@ class NotifierClient:
 
         A plain mapping, not the typed ``HealthResponse``: this is the first
         call a consumer makes against an endpoint it is not yet sure of, and
-        it should not fail on a field a newer server added.
+        it should not fail on a field a newer server added. It does fail on
+        anything that isn't a JSON object: a 3xx raises ``NotifierError``, and
+        an HTML page or an empty body in a 2xx raises ``MalformedResponse``.
         """
-        return await self._json_request("GET", "/health", retry_safe=True)
+        return await self._request("GET", "/health", expect=JSON_OBJECT, retry_safe=True)
 
     async def ready(self) -> dict[str, Any]:
         """GET /ready — DB connectivity, and the database actually connected.
@@ -116,7 +119,7 @@ class NotifierClient:
         5xx is retried before it is raised, so a raised readiness failure
         means repeatedly not ready, not momentarily.
         """
-        return await self._json_request("GET", "/ready", retry_safe=True)
+        return await self._request("GET", "/ready", expect=JSON_OBJECT, retry_safe=True)
 
     async def dispatch(
         self,
@@ -158,7 +161,10 @@ class NotifierClient:
             AuthError: 401 or 403.
             RateLimited: 429 after retries are exhausted.
             ServerError: 5xx after retries are exhausted.
-            NotifierError: Any other 4xx (e.g. 404 for unknown channel/template).
+            NotifierError: Any other 4xx (e.g. 404 for unknown channel/template),
+                or a 3xx.
+            MalformedResponse: A 2xx whose body isn't a ``DispatchOut``. Never
+                retried: the dispatch may have landed.
             RequestError: No usable response came back (connection, timeout,
                 undecodable body), after retries when ``idempotency_key`` is set.
         """
@@ -174,11 +180,11 @@ class NotifierClient:
             metadata=DispatchRequestMetadata.from_dict(metadata) if metadata is not None else UNSET,
             idempotency_key=resolved_key if resolved_key is not None else UNSET,
         ).to_dict()
-        return await self._typed_request(
+        return await self._request(
             "POST",
             "/api/v1/dispatch",
             json=body,
-            model=DispatchOut,
+            expect=typed(DispatchOut),
             retry_safe=resolved_key is not None,
         )
 
@@ -202,12 +208,13 @@ class NotifierClient:
                 ``exc.response.json()["detail"]["channel_ids"]`` names them.
             AuthError: 401 or 403.
             ServerError: 5xx.
+            MalformedResponse: A 2xx whose body isn't a ``DispatchOut``.
             RequestError: No usable response came back. Never retried.
         """
-        return await self._typed_request(
+        return await self._request(
             "POST",
             f"/api/v1/dispatch/{segment(dispatch_id)}/redeliver",
-            model=DispatchOut,
+            expect=typed(DispatchOut),
             retry_safe=False,
         )
 
@@ -236,56 +243,55 @@ class NotifierClient:
                 else UNSET
             ),
         ).to_dict()
-        return await self._typed_request(
+        return await self._request(
             "POST",
             "/api/v1/preview",
-            model=PreviewResponse,
+            expect=typed(PreviewResponse),
             json=body,
             retry_safe=False,
         )
 
     # --- internals ---
 
-    async def _json_request(
+    async def _request[T](
         self,
         method: str,
         path: str,
         *,
-        json: Any = None,
-        retry_safe: bool,
-    ) -> dict[str, Any]:
-        extensions = {} if retry_safe else {"notifier_no_retry": True}
-        response = await self._http.request(method, path, json=json, extensions=extensions)
-        if response.status_code >= 400:
-            raise error_from_response(response)
-        if not response.content:
-            return {}
-        return response.json()
-
-    async def _typed_request(
-        self,
-        method: str,
-        path: str,
-        *,
-        model: type[T],
+        expect: Expect[T],
         json: Any = None,
         retry_safe: bool,
     ) -> T:
-        """Run an authed request, map errors, and parse into ``model``.
+        """Send a request; return its body as ``expect`` reads it, or raise.
 
-        The single funnel for all typed endpoint methods. ``model.from_dict``
-        must accept the JSON body verbatim. An empty body where a typed model
-        is expected indicates a server contract violation and surfaces as a
-        NotifierError with the model name for diagnostics.
+        The one funnel: no other code in the SDK checks a status or parses a
+        body (``tests/test_response_funnel.py`` holds every method to it).
+
+        Any status outside 2xx raises its typed ``NotifierError``, a 3xx
+        included. A 2xx whose body doesn't match ``expect`` (unparseable, the
+        wrong shape, empty where a body is required, or present where none is)
+        raises ``MalformedResponse``. Nothing is retried here: the transport
+        has already retried, on status alone, before this sees the response.
         """
         extensions = {} if retry_safe else {"notifier_no_retry": True}
         response = await self._http.request(method, path, json=json, extensions=extensions)
-        if response.status_code >= 400:
+        if not 200 <= response.status_code < 300:
             raise error_from_response(response)
+        if expect.parse is None:
+            if response.content:
+                raise _malformed(response, f"unexpected response body, expected {expect.name}")
+            return None  # type: ignore[return-value]  # Expect[None]
         if not response.content:
-            raise NotifierError(
-                f"empty response body, expected {model.__name__}",
-                status_code=response.status_code,
-                response=response,
-            )
-        return model.from_dict(response.json())
+            raise _malformed(response, f"empty response body, expected {expect.name}")
+        try:
+            return expect.parse(response.json())
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise _malformed(response, f"malformed response body, expected {expect.name}") from exc
+
+
+def _malformed(response: httpx2.Response, message: str) -> MalformedResponse:
+    return MalformedResponse(
+        f"{message} (HTTP {response.status_code})",
+        status_code=response.status_code,
+        response=response,
+    )

@@ -1,9 +1,10 @@
 """Typed exception hierarchy for notifier-client.
 
-Every error the server answered with inherits ``NotifierError``. Code that
-catches notifier issues generically can catch ``NotifierError``; code that
-wants to react differently to auth, validation, rate-limit, or server failures
-catches the specific subclass.
+Every answer the SDK can't return as a success inherits ``NotifierError``: an
+error status, a 3xx, or a 2xx it can't parse (``MalformedResponse``). Code
+that catches notifier issues generically can catch ``NotifierError``; code
+that wants to react differently to auth, validation, rate-limit, server or
+malformed-answer failures catches the specific subclass.
 
 A request that got no usable answer raises ``RequestError`` instead, which is
 not a ``NotifierError``.
@@ -28,10 +29,11 @@ RequestError = httpx2.RequestError
 
 
 class NotifierError(Exception):
-    """Base class for every error the server answered with.
+    """Base class for every answer the SDK can't return as a success.
 
-    A request with no usable response raises ``RequestError`` instead, which
-    this class does not catch.
+    Raised as itself for a 3xx or a 4xx with no subclass of its own, such as
+    a 404. A request with no usable response raises ``RequestError`` instead,
+    which this class does not catch.
     """
 
     def __init__(
