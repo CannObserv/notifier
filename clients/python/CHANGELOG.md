@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+Every method now raises a `NotifierError` for an answer it can't return as a success: any status outside 2xx, a 3xx included, and, as the new `MalformedResponse`, a 2xx it can't parse. Until now only a status of 400 or more was an error. A 3xx came back as a success, and an unparseable 2xx escaped as whatever the parser raised. No retry behaviour moves. A MINOR because the `except` clause that catches some of these moves (CannObserv/notifier#198).
+
+### Breaking
+Each moved case, measured on 0.4.1:
+- **A 3xx is an error.** It raises a plain `NotifierError` with `.status_code` set and the message `http 302` (or whatever the status is).
+  - `health()` and `ready()` returned `{}` on a 3xx with an empty body, as if they had succeeded.
+  - `channels.delete()` and `templates.delete()` returned `None`.
+  - `channels.list()`, `templates.list()` and `apprise.list_plugins()` raised `json.JSONDecodeError`.
+  - `dispatch()` and every other method returning a typed model already raised `NotifierError` for a 3xx with an empty body. The class is the same, but the message is now `http 302` instead of `empty response body, expected …`. A 3xx with a body raised `json.JSONDecodeError`.
+- **A 2xx whose body isn't JSON raises `MalformedResponse`, not `json.JSONDecodeError`.** That covers a proxy's or captive portal's HTML page with a 200, in every method. `MalformedResponse` is not a `ValueError`, so an `except ValueError` or `except json.JSONDecodeError` around an SDK call no longer matches it. Catch `NotifierError` or `MalformedResponse`.
+- **A 2xx JSON body of the wrong shape raises `MalformedResponse`.** It used to raise whatever the parser hit: `KeyError` from `dispatch()` on `{}`, and `KeyError`, `TypeError` or `ValueError` from a list method given an object or a malformed item.
+- **`health()` and `ready()` on an empty 2xx raise `MalformedResponse`** instead of returning `{}`. So does a JSON value that isn't an object.
+- **A delete answered with a 2xx body raises `MalformedResponse`** instead of returning `None`. A 204, or an empty 200, still returns `None`.
+- **What this moves in the cohort's consumers:**
+  - **status:** the three probes, `check_endpoint`, `check_template` and `known_channel_ids`, catch no `NotifierError`.
+    - A 3xx or an empty 2xx from `health()` used to come back as `{}` and was reported as an environment mismatch. It now escapes `check_endpoint`.
+    - An unusable answer to the other two probes escaped before this release, and it still does.
+    - On the send and redeliver paths, a malformed 2xx used to escape. It now reaches their `NotifierError` branch and is classed as rejected.
+  - **archiver:** a malformed answer moves from its last branch, `(KeyError, TypeError, ValueError, AttributeError)`, to its `NotifierError` branch. On the dispatch path, that branch decides whether to retry from the status code. So a malformed 2xx, or a 3xx with a body, is no longer marked retryable.
+  - **power-map and address-validator:** a malformed answer moves from the last-resort `except Exception` to the `NotifierError` clause. A 3xx from `health()` is now raised into that clause, where before it was logged as environment `None`. Nothing is dispatched in either case, as before.
+
+### Added
+- **`notifier_client.MalformedResponse`**, a `NotifierError` raised for a 2xx the SDK can't use. That means a body that won't parse, a body of the wrong shape, an empty body where one is required, or a body where none is expected.
+  - It carries `.status_code` and `.response`. The parser's exception, where there was one, is its `__cause__`.
+  - Its only base is `NotifierError`: not `ValueError`, and not `ServerError`, which promises a 5xx the transport has already retried.
+  - It is never retried, whatever the `idempotency_key`: a dispatch answered this way may already have landed.
+
+### Changed
+- The `empty response body, expected …` message now ends with the status, as in `(HTTP 200)`.
+
+### Fixed
+- A 3xx no longer comes back as a success (above).
+- The README's Usage example used `https://notifier.exe.xyz`, which times out, because the service binds the tailnet only. It now uses `http://notifier:9000` for production and names `http://notifier:9001` for development.
+
+### Unchanged
+- The server's API. No route, request body or response schema changed, and `notifier_client.generated` is identical to 0.4.1's.
+- Every `NotifierClient` and sub-client method keeps its signature and return type. Every name in `notifier_client.__all__` and `notifier_client.types` is still there, and `MalformedResponse` is added.
+- Retry, `Retry-After` and idempotency semantics. The transport retries the same statuses as before. The mapping of 4xx and 5xx to `AuthError`, `ValidationError`, `RateLimited`, `ServerError` and `NotifierError` is unchanged, and so is `RequestError`. So are the runtime dependencies.
+
 ## 0.4.1 — 2026-12-03
 
 Nothing here needs a change in a consumer: every `except` clause written for 0.4.0 still matches (CannObserv/notifier#179, #180).
