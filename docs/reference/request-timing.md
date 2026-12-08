@@ -14,8 +14,13 @@ now logs two lines from `src.api.timing`, sharing a `request_id`:
 
 ```bash
 sudo journalctl -u notifier --since "…" --until "…" -o cat \
-  | jq -c 'select(.logger == "src.api.timing")'
+  | jq -R -c 'fromjson? | select(.logger == "src.api.timing")'
 ```
+
+`-R` with `fromjson?` skips lines that aren't JSON instead of aborting on
+them. `-u notifier` includes systemd's own plain-text lines for the unit
+(`Stopping …`, `Started …`), and any window covering a restart has them; a
+plain `jq` stops at the first one and prints nothing (#201).
 
 `phases_ms` is in the order the request ran. Each value is the time since the
 previous mark:
