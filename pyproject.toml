@@ -6,9 +6,10 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.165.0,<0.166",
-    # The ASGI framework under fastapi; nothing here imports it. Declared so
-    # Dependabot proposes its bumps as their own PRs: undeclared, 1.7.0 ->
-    # 1.10.0 reached the lock only because #144 went looking (#196). The floor
+    # The ASGI framework under fastapi. Declared so Dependabot proposes its
+    # bumps as their own PRs: undeclared, 1.7.0 -> 1.10.0 reached the lock only
+    # because #144 went looking (#196). src/api/timing.py has imported it
+    # directly since #200, so it is a dependency in its own right too. The floor
     # is the tested version. fastapi caps no starlette version, so a 2.0 PR
     # resolves on its own. The cap couples the other way: a fastapi that needs
     # starlette >=2 gets no Dependabot PR at all until this line moves.

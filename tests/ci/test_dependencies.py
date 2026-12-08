@@ -99,10 +99,6 @@ IMPORT_LESS = {
             "ASGITransport). fastapi.testclient runs on the dev group's httpx2 "
             "instead (#144), and the SDK declares its own httpx2 (#141)"
         ),
-        "starlette": (
-            "the ASGI framework under fastapi; declared so Dependabot proposes "
-            "its bumps as reviewed PRs (#196)"
-        ),
     }.items()
 }
 

@@ -7,13 +7,18 @@ close that gap — one at entry, one when the response starts — and carry the
 phase durations that say where the time went.
 """
 
+import asyncio
 import logging
 import secrets
 
 import pytest
+import uvicorn
 
+from src.api.routes import dispatch as dispatch_routes
 from src.api.timing import COMPLETED, RECEIVED, RequestTiming
 from src.core.logging import build_json_formatter
+from src.core.models import Dispatch
+from src.core.notifications.delivery import IdempotencyKeyTaken
 
 LOGGER = "src.api.timing"
 HEADER = "X-API-Key"
@@ -113,6 +118,40 @@ class TestDispatchLines:
         assert completed.replayed is True
         assert completed.dispatch_id == first["id"]
         assert list(completed.phases_ms) == ["auth", "lookup", "respond"]
+
+    async def test_a_key_lost_to_a_concurrent_request_times_the_wait(
+        self, client, headers, channel, api_key, db_session, monkeypatch, timing_log
+    ):
+        """The INSERT queues behind a same-key transaction (#115): its own phase."""
+        key = f"k-{secrets.token_hex(4)}"
+
+        async def lost_the_race(session, **kwargs):
+            # Stands in for the concurrent winner: its row lands, then this
+            # request's INSERT finds the key taken.
+            session.add(
+                Dispatch(
+                    tenant_id=api_key[1].tenant_id,
+                    idempotency_key=key,
+                    rendered_title="t",
+                    rendered_body="b",
+                    status="succeeded",
+                )
+            )
+            await session.flush()
+            raise IdempotencyKeyTaken(key)
+
+        monkeypatch.setattr(dispatch_routes, "deliver", lost_the_race)
+        await _dispatch(client, headers, channel, timing_log, idempotency_key=key)
+        [completed] = _lines(timing_log, COMPLETED)
+        assert completed.replayed is True
+        assert list(completed.phases_ms) == [
+            "auth",
+            "lookup",
+            "render",
+            "channels",
+            "key_wait",
+            "respond",
+        ]
 
     async def test_no_line_carries_a_key_url_recipient_or_rendered_text(
         self, client, headers, channel, sink_server, timing_log
@@ -220,3 +259,72 @@ class TestMiddleware:
         await RequestTiming(app)({"type": "lifespan"}, None, None)
         assert seen == ["lifespan"]
         assert _lines(timing_log, RECEIVED) == []
+
+
+class TestUnderUvicorn:
+    """The premise of #200, held against the locked uvicorn rather than assumed.
+
+    A toy app behind ``RequestTiming`` on a loopback port: no database and not
+    the notifier app. The client either waits for its answer or hangs up first.
+    """
+
+    @staticmethod
+    async def _serve_one(caplog, *, hang_up: bool) -> logging.LogRecord:
+        caplog.set_level(logging.INFO)
+        client_done = asyncio.Event()
+
+        async def app(scope, receive, send):
+            if scope["type"] != "http":
+                return
+            if hang_up:
+                await client_done.wait()
+                await asyncio.sleep(0.2)  # let the loop deliver the close
+            await send({"type": "http.response.start", "status": 202, "headers": []})
+            await send({"type": "http.response.body", "body": b"{}"})
+
+        server = uvicorn.Server(
+            uvicorn.Config(RequestTiming(app), host="127.0.0.1", port=0, log_config=None)
+        )
+        serving = asyncio.create_task(server.serve())
+        try:
+            # uvicorn exposes `started` as a flag and no event to await on.
+            while not server.started:  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+            port = server.servers[0].sockets[0].getsockname()[1]
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(
+                b"POST /api/v1/dispatch HTTP/1.1\r\nHost: t\r\n"
+                b"Connection: close\r\nContent-Length: 0\r\n\r\n"
+            )
+            await writer.drain()
+            if hang_up:
+                await asyncio.sleep(0.1)
+            else:
+                assert (await reader.readline()).startswith(b"HTTP/1.1 202")
+            writer.close()
+            await writer.wait_closed()
+            client_done.set()
+            for _ in range(50):
+                if _lines(caplog, COMPLETED):
+                    break
+                await asyncio.sleep(0.02)
+        finally:
+            server.should_exit = True
+            await serving
+        [completed] = _lines(caplog, COMPLETED)
+        return completed
+
+    @staticmethod
+    def _access_lines(caplog) -> list[logging.LogRecord]:
+        return [r for r in caplog.records if r.name == "uvicorn.access"]
+
+    async def test_a_client_that_waits_gets_both_lines(self, caplog):
+        """The control: without it, a missing access line below proves nothing."""
+        completed = await self._serve_one(caplog, hang_up=False)
+        assert completed.client_connected is True
+        assert len(self._access_lines(caplog)) == 1
+
+    async def test_a_hung_up_client_loses_the_access_line_but_not_this_one(self, caplog):
+        completed = await self._serve_one(caplog, hang_up=True)
+        assert completed.client_connected is False
+        assert self._access_lines(caplog) == []

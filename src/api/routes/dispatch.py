@@ -17,9 +17,10 @@ cannot do this itself — replaying the key returns the stored failure, and a
 new key resends to every channel, including those that already succeeded.
 """
 
+from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -27,8 +28,9 @@ from sqlalchemy.orm import selectinload
 from src.api.deps import get_db_session, require_api_key
 from src.api.schemas.dispatch import DispatchOut, DispatchRequest
 from src.api.schemas.types import ULIDStr
+from src.api.timing import RequestClock, clock_of
 from src.core.models.channel import Channel
-from src.core.models.dispatch import Dispatch
+from src.core.models.dispatch import Dispatch, DispatchAttempt
 from src.core.models.template import Template
 from src.core.notifications.constants import MAX_ATTEMPTS_PER_CHANNEL
 from src.core.notifications.delivery import (
@@ -75,13 +77,20 @@ async def _load_owned_template(session: AsyncSession, template_id: str, tenant_i
     return template
 
 
+def _delivered_at(created_at: datetime, attempts: list[DispatchAttempt]) -> datetime:
+    """When the last channel finished, or the row's own time if none was sent."""
+    return max((a.finished_at for a in attempts if a.finished_at), default=created_at)
+
+
 def _by_key(tenant_id: str, idempotency_key: str) -> Select[Dispatch]:
     return select(Dispatch).where(
         Dispatch.tenant_id == tenant_id, Dispatch.idempotency_key == idempotency_key
     )
 
 
-async def _replay(session: AsyncSession, dispatch: Dispatch) -> DispatchOut:
+async def _replay(session: AsyncSession, dispatch: Dispatch, clock: RequestClock) -> DispatchOut:
+    clock.dispatch_id = str(dispatch.id)
+    clock.replayed = True
     return DispatchOut.from_models(dispatch, await attempts_of(session, dispatch.id))
 
 
@@ -90,8 +99,14 @@ async def create_dispatch(
     body: DispatchRequest,
     tenant_id: Annotated[str, Depends(require_api_key)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
+    request: Request,
 ) -> DispatchOut:
     """Render, validate, dispatch, and log. Returns 202 with the dispatch record."""
+    # Phase marks for the request's timing line (#200). `auth` runs from
+    # arrival to here: the body read and validated, then the key checked.
+    clock = clock_of(request)
+    clock.tenant_id = tenant_id
+    clock.mark("auth")
 
     if body.idempotency_key is not None:
         # The fast path only: a concurrent request's row is invisible here
@@ -100,7 +115,9 @@ async def create_dispatch(
             await session.execute(_by_key(tenant_id, body.idempotency_key))
         ).scalar_one_or_none()
         if prior is not None:
-            return await _replay(session, prior)
+            clock.mark("lookup")
+            return await _replay(session, prior, clock)
+    clock.mark("lookup")
 
     title_src = body.title_template
     body_src = body.body_template
@@ -139,8 +156,11 @@ async def create_dispatch(
             status_code=422, detail={"section": "body", "message": str(exc)}
         ) from exc
 
+    clock.mark("render")
+
     channels = await _load_owned_channels(session, body.channel_ids, tenant_id)
     by_id = {str(c.id): c for c in channels}
+    clock.mark("channels")
 
     try:
         delivery = await deliver(
@@ -155,13 +175,21 @@ async def create_dispatch(
             idempotency_key=body.idempotency_key,
         )
     except IdempotencyKeyTaken:
+        # The INSERT queued behind the winner's transaction; time that wait.
+        clock.mark("key_wait")
         # The winner has committed, and READ COMMITTED gives this statement a
         # fresh snapshot, so its row is visible now.
         prior = (await session.execute(_by_key(tenant_id, body.idempotency_key))).scalar_one()
-        return await _replay(session, prior)
+        return await _replay(session, prior, clock)
 
+    # The rows already hold when the row was written and when the last
+    # channel finished, both on this process's clock.
+    clock.dispatch_id = str(delivery.dispatch.id)
+    clock.mark("row", delivery.dispatch.created_at)
+    clock.mark("delivery", _delivered_at(delivery.dispatch.created_at, delivery.attempts))
     await session.commit()
     await session.refresh(delivery.dispatch)
+    clock.mark("commit")
     return DispatchOut.from_models(delivery.dispatch, delivery.attempts)
 
 
@@ -188,6 +216,7 @@ async def redeliver_dispatch(
     dispatch_id: ULIDStr,
     tenant_id: Annotated[str, Depends(require_api_key)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
+    request: Request,
 ) -> DispatchOut:
     """Retry the channels whose latest attempt failed, as their next attempt.
 
@@ -197,6 +226,9 @@ async def redeliver_dispatch(
     so concurrent calls run one after the other rather than colliding on an
     attempt number.
     """
+    clock = clock_of(request)
+    clock.tenant_id = tenant_id
+    clock.mark("auth")
     result = await session.execute(
         select(Dispatch)
         .where(Dispatch.id == dispatch_id, Dispatch.tenant_id == tenant_id)
@@ -205,6 +237,8 @@ async def redeliver_dispatch(
     dispatch = result.scalar_one_or_none()
     if dispatch is None:
         raise HTTPException(status_code=404, detail="Dispatch not found")
+    clock.dispatch_id = str(dispatch.id)
+    clock.mark("lookup")
     try:
         delivery = await redeliver(session, dispatch)
     except RedeliveryExhausted as exc:
@@ -215,7 +249,9 @@ async def redeliver_dispatch(
                 "channel_ids": exc.channel_ids,
             },
         ) from exc
+    clock.mark("delivery")
 
     await session.commit()
     await session.refresh(dispatch)
+    clock.mark("commit")
     return DispatchOut.from_models(dispatch, delivery.attempts)

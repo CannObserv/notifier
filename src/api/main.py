@@ -12,6 +12,7 @@ from src.api.routes.health import router as health_router
 from src.api.routes.preview import router as preview_router
 from src.api.routes.templates import router as templates_router
 from src.api.schemas.errors import AuthErrorDetail
+from src.api.timing import RequestTiming
 from src.core.logging import configure_audit_logging, configure_logging, get_logger
 
 configure_logging()
@@ -32,6 +33,10 @@ logger = get_logger(__name__)
 # off-host is a decision to make deliberately, not one a stray variable makes
 # for us (CR 12, #112).
 app = FastAPI(title="notifier", version="0.5.0", telemetry={"auto_configure": False})
+
+# Logs each /api/v1 request's arrival, and its phases when the response starts
+# — even when the client has gone and uvicorn's access line is skipped (#200).
+app.add_middleware(RequestTiming)
 
 # Every /api/v1 route inherits require_api_key, so every one of them can fail
 # these two ways. Declaring them here puts both in the OpenAPI spec, which is
