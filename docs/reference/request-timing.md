@@ -19,8 +19,10 @@ sudo journalctl -u notifier --since "…" --until "…" -o cat \
 
 `-R` with `fromjson?` skips lines that aren't JSON instead of aborting on
 them. `-u notifier` includes systemd's own plain-text lines for the unit
-(`Stopping …`, `Started …`), and any window covering a restart has them; a
-plain `jq` stops at the first one and prints nothing (#201).
+(`Stopping …`, `Started …`), and any window covering a restart has them. A
+plain `jq` aborts at the first one, printing only what came before it: the
+rest of the window is missing, and the only sign is a parse error on stderr
+(#201).
 
 `phases_ms` is in the order the request ran. Each value is the time since the
 previous mark:
