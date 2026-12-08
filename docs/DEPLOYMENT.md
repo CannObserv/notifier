@@ -235,6 +235,13 @@ These are PID 1's lines, journaled only while
 `sudo kill -s RTMIN+26 1`, then `sudo systemctl daemon-reload` until
 `get-log-target` reads `journal-or-kmsg`.
 
+### A slow or unanswered request (#200)
+
+Every `/api/v1/` request logs `request received` and `request completed`
+(`src.api.timing`). The second is written even when the caller has already
+hung up, which is exactly when uvicorn skips its access line. Its fields, the
+phases and how to read them: [reference/request-timing.md](reference/request-timing.md).
+
 ### OS patching (#113)
 
 Monthly and owner-approved, under the vendored `patching-hosts` skill and this

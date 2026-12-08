@@ -114,6 +114,30 @@ A dispatch makes one attempt per channel. To retry the channels that failed, cal
 | `AUTO` | SDK generates a ULID; same retry semantics as the explicit string |
 | `None` *(default)* | Field omitted from request body; SDK does **not** auto-retry — first failure surfaces immediately |
 
+### Choosing a timeout for `dispatch()`
+
+`dispatch()` doesn't answer until every channel has sent. The server renders, writes the record, sends to each channel in turn, commits, and only then responds. The time to an answer is roughly **the sum of your channels' send times**, plus a fraction of a second.
+
+Measured on production between 2026-12-04 and 2026-12-08, over 57 answered dispatches:
+
+| | p50 | max |
+|---|---|---|
+| one chat-webhook channel send | 0.19 s | 1.06 s |
+| one email-API channel send | 0.25 s | 0.40 s |
+| record written → answer sent | 0.23 s | 0.88 s |
+
+**Floor:** set `timeout` to at least the sum of your channels' worst send times plus 2 s, and never below the 10 s default. Two channels like the ones above come to about 1.5 s at worst, so the default covers them. A dispatch to many channels, or to a slow one, needs more.
+
+**Ceiling:** notifier gives each channel up to 60 s before it records the send as failed. A hung channel can hold the answer that long, for each channel. A timeout below that means you stop waiting; it doesn't mean the dispatch failed.
+
+**A timeout doesn't mean nothing was sent.** By the time your client gives up, notifier may already have delivered to every channel. On 2026-12-05 a dispatch was delivered in 1.3 s, but its caller gave up at 8 s and recorded a failure (CannObserv/notifier#200). So:
+
+- **Pass an `idempotency_key`** (or `AUTO`) on any dispatch you'd retry. The SDK then retries a timeout itself, and the retry replays the stored result rather than sending again. A retry that arrives while the first call is still sending waits for it and gets the same answer.
+- **Without a key**, a timeout raises `RequestError` at once. A new call sends to every channel again.
+- **If your caller has its own deadline**, the SDK's retries count against it: up to `max_attempts × timeout`, plus backoff. Keep that inside the deadline, or lower `max_attempts`.
+
+`timeout` is passed to httpx2, which applies it to each phase of the request separately (connect, write, read, waiting for a pooled connection), not to the whole call. notifier sends nothing until its answer is complete, so the read phase spans the whole dispatch. That is the phase that runs out.
+
 ### Retry tuning
 
 ```python
