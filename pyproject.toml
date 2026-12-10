@@ -49,7 +49,7 @@ dev = [
     # to httpx with a StarletteDeprecationWarning (#144). Nothing here imports
     # it directly: tests/ci/test_testclient.py imports fastapi.testclient.
     # The floor is the SDK's locked, tested version.
-    "httpx2>=2.16.2,<3",
+    "httpx2>=2.18.0,<3",
     # tests/ci/ parses pyproject.toml's own specifiers (#30). Present
     # transitively, but declared here because the tests import it directly.
     "packaging>=26.4,<27",
