@@ -5,7 +5,7 @@ description = "Multi-tenant notifications service: Apprise-backed dispatcher wit
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.165.0,<0.166",
+    "fastapi>=0.165.2,<0.166",
     # The ASGI framework under fastapi. Declared so Dependabot proposes its
     # bumps as their own PRs: undeclared, 1.7.0 -> 1.10.0 reached the lock only
     # because #144 went looking (#196). src/api/timing.py has imported it
@@ -25,15 +25,15 @@ dependencies = [
     # async dialect onto a new adapter), so each minor gets its own reviewed
     # change, as 2.1 did (#103, #110), with the SDK's integration suite run
     # against it — CI's `test` job deselects `-m integration`.
-    "sqlalchemy[asyncio]>=2.1.9,<2.2",
+    "sqlalchemy[asyncio]>=2.1.10,<2.2",
     "asyncpg>=0.32.0,<0.33",
     "alembic>=1.20.1,<2",
     "python-ulid>=4.2.0,<5",
     "httpx>=0.29.0,<0.30",
     "jinja2>=3.1.6,<4",
     "jsonschema>=4.21.0,<5",
-    "apprise>=2.3.0,<3",
-    "cryptography>=50.0.2,<51",
+    "apprise>=2.4.0,<3",
+    "cryptography>=51.0.1,<52",
     "mistune>=3.4.0,<4",
     "referencing>=0.37.0,<0.38",
 ]
