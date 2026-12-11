@@ -153,6 +153,26 @@ It loads both env files and execs the vendored gate in the
 It runs pytest with `--no-cov` and never runs alembic, so coverage's
 `fail_under` and the migration chain are checked only in CI.
 
+## Shipping: by pull request (#207)
+
+`.skills/merge_mode` is committed `pr`: `main` takes changes only by a PR merged
+on GitHub, and its ruleset refuses a direct push. A ship is two passes
+([upstream reference](../skills/shipping-work/references/pr-mode.md)):
+
+1. **The PR pass.** From the branch, shipping-work gates and pushes it
+   (`push.sh`, below) and opens the PR with `gh pr create`. Nothing merges
+   locally.
+2. **The post-merge pass,** once the PR shows merged. In the primary checkout,
+   which both units serve:
+
+   ```bash
+   git switch main && git pull --ff-only
+   sudo systemctl restart notifier notifier-dev
+   ```
+
+The daily skills refresh and the weekly `context-cadence.yml` follow the same
+knob: each opens or updates one standing PR instead of pushing.
+
 ## Shipping: the local-gate attestation (#182)
 
 `.skills/attest-local-gate` is committed `on`, so shipping-work's `push.sh`
@@ -169,14 +189,15 @@ GATE_STAMP=off bash skills/shipping-work/scripts/push.sh  # force a fresh gate r
 2. It asks `scripts/pre-ship.sh` about the tree. A pass already stamped for
    this exact tree answers in under a second; otherwise the full gate runs
    (~52s on this VM, 2026-11-22). A failing gate pushes nothing.
-3. It pushes, then posts the commit status `gate/local` = success on the
-   pushed SHA and reads it back. Expect `Attestation: gate/local = success
+3. It pushes the branch, then posts the commit status `gate/local` = success
+   on the pushed SHA and reads it back. Expect `Attestation: gate/local = success
    posted on <sha>`. `ATTESTATION NOT POSTED` (a token without **Commit
    statuses: Read and write**, or `GH_TOKEN` not exported) still pushes; CI
    then runs in full. Never post the status by hand.
 
-`ci.yml`'s `attest` job reads that status, and `test` is skipped for an
-attested push or a person's PR. `lint` and `migrations` always run, and so
+`ci.yml`'s `attest` job reads that status on the PR head, and `test` is
+skipped for an attested one. The merge commit on `main` is a new, unattested
+SHA, so `test` runs there. `lint` and `migrations` always run, and so
 does `test` on the daily schedule, a manual run, a tag, a bot's PR or a fork's.
 `gate/local` is trust, not proof: anyone with push access can post it, so it is
 never a required status on its own.
@@ -217,9 +238,12 @@ whose tag was never cut.
 # Verify every version site agrees and the current version is tagged
 uv run pytest --no-cov tests/ci/test_version_lockstep.py tests/ci/test_release_tags.py
 
-# Cut a release (after bumping every version site, rolling the CHANGELOG,
-# and refreshing both lockfiles)
-git commit -am "release: vX.Y.Z" && git tag -a vX.Y.Z -m "vX.Y.Z" && git push --follow-tags
+# Cut a release: on a branch, after bumping every version site, rolling the
+# CHANGELOG and refreshing both lockfiles. Ship it as a PR; once it merges, tag
+# the merge commit on main (#207)
+git commit -am "release: vX.Y.Z"
+git switch main && git pull --ff-only
+git tag -a vX.Y.Z -m "vX.Y.Z" <merge-sha> && git push origin vX.Y.Z
 ```
 
 ## SDK regeneration

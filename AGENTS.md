@@ -31,13 +31,12 @@ Never re-derive these from the YAML:
 - **`pre-commit` runs ruff plus `scripts/check_ruff_exclude.py`, never
   pytest** (#126). A clean commit hook says nothing about correctness — only
   the local gate (`scripts/pre-ship.sh`) and CI do.
-- **An attested push skips CI's `test` job** (#182). With
-  `.skills/attest-local-gate` committed `on`, shipping-work's `push.sh` runs
-  the local gate on the exact tree and posts `gate/local` = success; `ci.yml`'s
-  `attest` job reads it. On such a commit pytest ran locally, not on a runner:
-  the daily run is its clean-runner check. `lint`, `migrations` (the gate never
-  runs alembic) and every schedule, manual, bot or fork run never skip.
-  `gate/local` is trust, not proof — never a required status alone. Push with
+- **An attested PR head skips CI's `test` job** (#182). With
+  `.skills/attest-local-gate` committed `on`, shipping-work's `push.sh` gates
+  the exact tree, pushes the branch and posts `gate/local` = success; `ci.yml`'s
+  `attest` job reads it on the PR head. The merge commit on main is unattested,
+  so `test` runs there. `lint`, `migrations` (the gate never runs alembic) and
+  every schedule, manual, bot or fork run never skip. `gate/local` is trust, not proof — never a required status alone. Push with
   `GH_TOKEN` exported (`. scripts/load_env.sh`), else the write is refused and
   CI runs in full. Turn it off by committing `off`.
 - **CI pins CPython 3.12 and installs with `uv sync --locked`, deliberately.**
@@ -85,8 +84,9 @@ Per-module inventory: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ## Infrastructure
 
 **Own VM since #43.** `notifier.exe.xyz` (exe.dev, `pdx`) runs this service and
-its PostgreSQL 16 cluster, nothing else — dev and production both. Code
-committed to main is the deployed code.
+its PostgreSQL 16 cluster, nothing else — dev and production both. **`main`
+moves only by a merged PR** (#207); pulled into the primary checkout, it is the
+deployed code.
 
 | Service | Framework | Port | Managed by |
 |---|---|---|---|
@@ -120,7 +120,7 @@ Other tailnet nodes reach `http://notifier:9000` / `:9001`. **On this VM both
 
 | Situation | Action |
 |---|---|
-| Code committed to main | `sudo systemctl restart notifier notifier-dev` |
+| PR merged | `git pull --ff-only` in the primary checkout, then `sudo systemctl restart notifier notifier-dev` — always both: one tree serves them, so dev otherwise answers from stale code |
 | Testing a worktree/branch | `sudo systemctl stop notifier-dev`, then `./scripts/dev_server.sh` |
 | Debugging live / dev | `sudo journalctl -u notifier -f` · `-u notifier-dev -f` |
 | After editing a unit in `deploy/` | `sudo cp` it to `/etc/systemd/system/`, `sudo systemctl daemon-reload`, restart both |
@@ -143,12 +143,6 @@ live database (#22) — still the risk here, where both endpoints share a host
 and a cluster and only the database differs. `src/core/db_safety.py` refuses
 any database not ending `_test` or `_dev`, and its opt-in
 `NOTIFIER_ALLOW_PROD_DB=1` lives in the unit, never in an env file.
-
-**After finishing work:** always restart both — they serve one working tree, so restarting only the live one leaves dev answering from stale code:
-
-```bash
-sudo systemctl restart notifier notifier-dev
-```
 
 ## Environment Variables
 
