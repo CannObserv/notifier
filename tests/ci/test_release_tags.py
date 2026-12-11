@@ -9,15 +9,15 @@ neither was ever tagged. ``git ls-remote --tags`` returned ``v0.2.0`` and
 versions back because that was the newest pin that existed.
 
 The rule: **the current version has a tag.** With exactly one exception — HEAD
-is the commit that introduced it, which is the release commit itself, before
-its tag is pushed. One commit of grace, so the runbook's
-``git commit`` → ``git tag`` → ``git push --follow-tags`` sequence is not
-racing its own gate, and nothing beyond it is. Under this rule 0.3.0 would have
+is the commit that introduced it: the release commit on its branch, then its
+squash or merge commit on main, before the tag is pushed. One commit of grace,
+so the runbook's release PR → merge → ``git tag -a`` on the merge sequence
+(#207) is not racing its own gate, and nothing beyond it is. Under this rule 0.3.0 would have
 failed at the very next merge to main rather than going unnoticed through an
 entire further release.
 
-This is a test rather than a workflow so that ``permissions: contents: read``
-holds across every workflow in the repo. An auto-tagging job would need
+This is a test rather than a workflow so that no workflow holds a grant to
+tag. An auto-tagging job would need
 ``contents: write`` — one grant, in the one place that also holds the release
 decision, to save a line of a runbook.
 
@@ -28,6 +28,7 @@ checks out with ``fetch-depth: 0``; this file refuses to run at all against a
 shallow checkout rather than reporting green from an empty tag list.
 """
 
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -70,6 +71,18 @@ def version_at(rev: str) -> str | None:
     return tomllib.loads(result.stdout)["project"]["version"]
 
 
+def cut_tag_hint(tag: str) -> str:
+    """The commands that cut and publish ``tag`` once its release PR has merged.
+
+    Annotated, because ``--follow-tags`` skips a lightweight tag (v0.3.2). On
+    ``main``'s merge commit, because under squash the branch's release commit
+    never reaches ``main``: ``<merge-sha>`` is the release PR's merge, not
+    ``main``'s tip, which a later merge may have moved. Pushed by name,
+    because ``main`` moves only by a merge on GitHub (#207).
+    """
+    return f'git tag -a {tag} -m "{tag}" <merge-sha> && git push origin {tag}'
+
+
 @pytest.fixture(scope="module", autouse=True)
 def requires_full_history():
     """Refuse to report green from a checkout that cannot answer the question."""
@@ -94,7 +107,7 @@ def test_current_version_is_tagged_or_head_introduced_it():
     assert previous != version, (
         f"version {version} is declared but `{tag}` does not exist, and HEAD is not "
         f"the commit that introduced it. Cut the tag and push it:\n"
-        f"    git tag {tag} && git push --follow-tags\n"
+        f"    {cut_tag_hint(tag)}\n"
         f"See docs/RELEASING.md. This is the failure that lost v0.3.0 and v0.3.1."
     )
 
@@ -118,3 +131,27 @@ def test_tag_names_the_commit_that_declares_its_version():
         "Tags are immutable — a mis-tagged release gets a new patch tag, never a "
         "moved one."
     )
+
+
+RELEASE_DOCS = (REPO_ROOT / "docs" / "RELEASING.md", REPO_ROOT / "docs" / "COMMANDS.md")
+#: A command, not prose: the tag name or a flag follows. ``-l`` lists.
+_GIT_TAG = re.compile(r"git tag\s+(?!-l\b|--list\b)(?=[-v{<])[^\n`]*")
+
+
+def test_every_tag_command_cuts_an_annotated_tag():
+    """A lightweight tag is what lost v0.3.2: no command here may cut one.
+
+    The runbooks and this file's own failure hint are what a releaser copies.
+    ``git push --follow-tags`` skipped a lightweight tag without a word.
+    ``main`` moved and the tag stayed local.
+    """
+    commands = [cut_tag_hint("v9.9.9")]
+    for doc in RELEASE_DOCS:
+        commands += _GIT_TAG.findall(doc.read_text())
+    unannotated = [c for c in commands if not re.search(r"\s-a\s", c)]
+    assert not unannotated, f"cuts a lightweight tag: {unannotated}"
+
+
+def test_the_hint_pushes_the_tag_by_name():
+    """Under the ruleset ``main`` moves only by a merge, so the push is the tag alone."""
+    assert cut_tag_hint("v9.9.9").endswith("git push origin v9.9.9")
