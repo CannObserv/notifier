@@ -134,8 +134,24 @@ def test_tag_names_the_commit_that_declares_its_version():
 
 
 RELEASE_DOCS = (REPO_ROOT / "docs" / "RELEASING.md", REPO_ROOT / "docs" / "COMMANDS.md")
-#: A command, not prose: the tag name or a flag follows. ``-l`` lists.
-_GIT_TAG = re.compile(r"git tag\s+(?!-l\b|--list\b)(?=[-v{<])[^\n`]*")
+#: A command, not prose: the tag name or a flag follows.
+_GIT_TAG = re.compile(r"git tag\s+(?=[-v{<])[^\n`&;|]*")
+#: Each of these makes git write a tag object: an annotated tag.
+_ANNOTATING = {"-a", "--annotate", "-s", "--sign", "-m", "-F"}
+#: Each of these cuts no tag at all.
+_NOT_CUTTING = {"-d", "--delete", "-l", "--list", "-v", "--verify"}
+
+
+def cuts_lightweight_tag(command: str) -> bool:
+    """Whether a ``git tag`` command creates a tag with no tag object.
+
+    Only the ``git tag`` part is read: a chained ``&& git push`` is not its flags.
+    """
+    match = _GIT_TAG.search(command)
+    if not match:
+        return False
+    flags = {word.split("=", 1)[0] for word in match.group().split()[2:] if word.startswith("-")}
+    return not flags & (_ANNOTATING | _NOT_CUTTING)
 
 
 def test_every_tag_command_cuts_an_annotated_tag():
@@ -148,10 +164,31 @@ def test_every_tag_command_cuts_an_annotated_tag():
     commands = [cut_tag_hint("v9.9.9")]
     for doc in RELEASE_DOCS:
         commands += _GIT_TAG.findall(doc.read_text())
-    unannotated = [c for c in commands if not re.search(r"\s-a\s", c)]
+    unannotated = [c for c in commands if cuts_lightweight_tag(c)]
     assert not unannotated, f"cuts a lightweight tag: {unannotated}"
 
 
 def test_the_hint_pushes_the_tag_by_name():
     """Under the ruleset ``main`` moves only by a merge, so the push is the tag alone."""
     assert cut_tag_hint("v9.9.9").endswith("git push origin v9.9.9")
+
+
+@pytest.mark.parametrize(
+    ("command", "lightweight"),
+    [
+        ("git tag v1.2.3", True),
+        ("git tag v1.2.3 <merge-sha> && git push origin v1.2.3", True),
+        ('git tag -a v1.2.3 -m "v1.2.3"', False),
+        ("git tag -s v1.2.3", False),
+        ("git tag --sign v1.2.3", False),
+        ("git tag --annotate v1.2.3", False),
+        ('git tag -m "v1.2.3" v1.2.3', False),
+        ("git tag -F notes.txt v1.2.3", False),
+        ("git tag -d v1.2.3", False),
+        ("git tag --delete v1.2.3", False),
+        ("git tag -v v1.2.3", False),
+    ],
+)
+def test_lightweight_tag_classifier(command, lightweight):
+    """Signed and message-bearing tags are annotated; delete and verify cut none."""
+    assert cuts_lightweight_tag(command) is lightweight
