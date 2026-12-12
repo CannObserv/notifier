@@ -171,7 +171,9 @@ on GitHub, and its ruleset refuses a direct push. A ship is two passes
    ```
 
 The daily skills refresh and the weekly `context-cadence.yml` follow the same
-knob: each opens or updates one standing PR instead of pushing.
+knob: each opens or updates one standing PR instead of pushing. The cadence's
+PR is opened with `GITHUB_TOKEN`, which starts no checks, so the required ones
+never report on it: close and reopen it to run them before merging.
 
 ## Shipping: the local-gate attestation (#182)
 
