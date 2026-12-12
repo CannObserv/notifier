@@ -198,7 +198,8 @@ Reserved, not set:
 ## Routine ops
 
 ```bash
-# Restart after code merge — both units run the same working tree
+# After a PR merges (#207): pull the tree both units run, restart both
+git -C /home/exedev/notifier pull --ff-only
 sudo systemctl restart notifier notifier-dev
 
 # Apply pending migrations then restart. alembic/env.py reads DATABASE_URL
@@ -218,7 +219,6 @@ sudo journalctl -u notifier-dev -f
 journalctl -t notifier-keys
 ```
 
-Restarting `notifier notifier-dev` picks up merged code for the API;
 After editing a unit in `deploy/`, `sudo cp` it to `/etc/systemd/system/` and
 `systemctl daemon-reload` first — the units are installed copies.
 

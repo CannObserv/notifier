@@ -41,7 +41,10 @@ between them.
 
 ## Cutting a release
 
-From a clean `main`, CI green:
+On a branch in a worktree, never the primary checkout both units serve, from
+a clean, current `main`, CI green. `main` takes changes only
+by a PR merged on GitHub (#207), so the release commit goes through one like
+any other change, and the tag follows the merge:
 
 1. **Choose the bump** from what merged since the last tag.
 
@@ -72,28 +75,43 @@ From a clean `main`, CI green:
    (cd clients/python && uv run pytest)
    ```
 
-6. **Commit, tag, push — one push:**
+6. **Commit, and ship it as a PR:**
 
    ```bash
    git commit -am "release: vX.Y.Z"
-   git tag -a vX.Y.Z -m "vX.Y.Z"
-   git push --follow-tags
    ```
 
-   `--follow-tags` is deliberate. The two-command form (`git push && git push
-   --tags`) leaves `main` carrying an untagged release commit whenever the
-   second command fails, which is exactly how `v0.3.0` and `v0.3.1` were lost.
-   One command cannot half-succeed that way.
+   **The release commit is the branch's last.** The local gate that `push.sh`
+   runs checks the branch head, and grants its one commit of grace only to
+   the commit that introduced the version (below). A fix committed after it
+   fails the gate, and nothing is pushed. Put fixes before it.
 
-   **The tag must be annotated (`-a`).** `--follow-tags` pushes annotated tags
-   only, and passes over a lightweight one without a word: the push reports
-   success, `main` moves, and the tag stays local. That happened to `v0.3.2`,
-   and was caught only by checking `git ls-remote --tags origin`. Do that check
-   after every release.
+7. **Once the PR merges, tag the merge commit on `main` and push the tag:**
 
-7. **Confirm the run is green.** `main` is the deployed code.
+   ```bash
+   git switch main && git pull --ff-only          # in the primary checkout
+   git tag -a vX.Y.Z -m "vX.Y.Z" <merge-sha>
+   git push origin vX.Y.Z
+   git ls-remote --tags origin vX.Y.Z             # the tag is there
+   ```
 
-8. **Restart the services** to pick up the release:
+   Tag the commit on `main`, never the branch's: under a squash merge the
+   branch's release commit never reaches `main`, and a consumer's pin would
+   name a commit outside its history. `gh pr view <n> --json mergeCommit`
+   gives the SHA. The ruleset binds `main` alone, so a tag push is not
+   refused.
+
+   **Tag promptly.** Until the tag exists, the gate's grace holds only while
+   the release merge is `main`'s tip. The next merge turns `main`'s CI red,
+   which is how `v0.3.0` and `v0.3.1` would have been caught rather than lost.
+
+   **The tag must be annotated (`-a`).** A lightweight tag is how `v0.3.2`
+   went missing: `--follow-tags` passed over it without a word, and the tag
+   stayed local. `tests/ci/test_release_tags.py` fails any tag command in
+   these runbooks that leaves out `-a`.
+
+8. **Confirm the run on `main` is green, then restart the services.** The
+   pull above made the release the deployed code; the restart serves it:
 
    ```bash
    sudo systemctl restart notifier notifier-dev
@@ -102,17 +120,18 @@ From a clean `main`, CI green:
 ## The gates
 
 Two tests in `tests/ci/` enforce the above. Neither needs a workflow of its
-own, which is why every workflow in this repo still takes
-`permissions: contents: read` — an auto-tagging job would need `contents:
-write`, one privileged grant in the one place that also holds the release
-decision, to save step 6 a line.
+own, so no workflow here holds a grant to tag. An auto-tagging job would need
+`contents: write` in the one place that also holds the release decision, to
+save step 7 a line. (`context-cadence.yml` is the one workflow that writes,
+and it writes only its measurement branch and PR.)
 
 - **`test_version_lockstep.py`** — every version site agrees.
 - **`test_release_tags.py`** — the current version has a tag, *unless* HEAD is
   the commit that introduced it. That single commit of grace is the release
-  commit before its tag is pushed; anything past it fails. Under this rule
-  `v0.3.0` would have failed at the very next merge to `main` rather than going
-  unnoticed through a further release.
+  commit on its branch, then its merge on `main` (a squash or merge commit,
+  whose first parent is the old `main`), before the tag is pushed; anything
+  past it fails. Under this rule `v0.3.0` would have failed at the very next
+  merge to `main` rather than going unnoticed through a further release.
 
   It needs tags and history: `ci.yml`'s test job checks out with
   `fetch-depth: 0`, and `test_workflows.py` asserts it keeps doing so. Under
