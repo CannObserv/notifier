@@ -238,11 +238,11 @@ whose tag was never cut.
 # Verify every version site agrees and the current version is tagged
 uv run pytest --no-cov tests/ci/test_version_lockstep.py tests/ci/test_release_tags.py
 
-# Cut a release: on a branch, after bumping every version site, rolling the
-# CHANGELOG and refreshing both lockfiles. Ship it as a PR; once it merges, tag
-# the merge commit on main (#207)
+# Cut a release: on a branch in a worktree, after bumping every version site,
+# rolling the CHANGELOG and refreshing both lockfiles (#207)
 git commit -am "release: vX.Y.Z"
-git switch main && git pull --ff-only
+# ...ship it as a PR and merge it on GitHub; then, in the primary checkout:
+git pull --ff-only
 git tag -a vX.Y.Z -m "vX.Y.Z" <merge-sha> && git push origin vX.Y.Z
 ```
 

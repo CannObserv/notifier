@@ -41,7 +41,8 @@ between them.
 
 ## Cutting a release
 
-On a branch from a clean, current `main`, CI green. `main` takes changes only
+On a branch in a worktree, never the primary checkout both units serve, from
+a clean, current `main`, CI green. `main` takes changes only
 by a PR merged on GitHub (#207), so the release commit goes through one like
 any other change, and the tag follows the merge:
 
