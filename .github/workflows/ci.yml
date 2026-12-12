@@ -25,8 +25,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # Daily, always the full tier: the only clean-runner test run an attested,
-  # directly shipped commit gets. Off the hour, where GitHub queues scheduled
+  # Daily, always the full tier: an attested PR head skips `test`, so its
+  # clean-runner runs are this and the push run on its merge commit (#207). Off the hour, where GitHub queues scheduled
   # runs late, and off audit.yml's 23 13. GitHub mails a failed scheduled run
   # to whoever last edited this cron line.
   schedule:
