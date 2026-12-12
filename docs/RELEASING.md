@@ -130,9 +130,8 @@ and it writes only its measurement branch and PR.)
   the commit that introduced it. That single commit of grace is the release
   commit on its branch, then its merge on `main` (a squash or merge commit,
   whose first parent is the old `main`), before the tag is pushed; anything
-  past it fails. Under this rule
-  `v0.3.0` would have failed at the very next merge to `main` rather than going
-  unnoticed through a further release.
+  past it fails. Under this rule `v0.3.0` would have failed at the very next
+  merge to `main` rather than going unnoticed through a further release.
 
   It needs tags and history: `ci.yml`'s test job checks out with
   `fetch-depth: 0`, and `test_workflows.py` asserts it keeps doing so. Under

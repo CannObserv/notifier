@@ -12,14 +12,13 @@ The rule: **the current version has a tag.** With exactly one exception — HEAD
 is the commit that introduced it: the release commit on its branch, then its
 squash or merge commit on main, before the tag is pushed. One commit of grace,
 so the runbook's release PR → merge → ``git tag -a`` on the merge sequence
-(#207) is not racing its own gate, and nothing beyond it is. Under this rule 0.3.0 would have
-failed at the very next merge to main rather than going unnoticed through an
-entire further release.
+(#207) is not racing its own gate, and nothing beyond it is. Under this rule
+0.3.0 would have failed at the very next merge to main rather than going
+unnoticed through an entire further release.
 
 This is a test rather than a workflow so that no workflow holds a grant to
-tag. An auto-tagging job would need
-``contents: write`` — one grant, in the one place that also holds the release
-decision, to save a line of a runbook.
+tag. An auto-tagging job would need ``contents: write`` — one grant, in the one
+place that also holds the release decision, to save a line of a runbook.
 
 **It needs tags and history.** A shallow clone has neither, and would pass this
 file vacuously: no tag found, no ``HEAD~1`` to compare against, and the gate

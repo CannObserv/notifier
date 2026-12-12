@@ -36,8 +36,8 @@ Never re-derive these from the YAML:
   the exact tree, pushes the branch and posts `gate/local` = success; `ci.yml`'s
   `attest` job reads it on the PR head. The merge commit on main is unattested,
   so `test` runs there. `lint`, `migrations` (the gate never runs alembic) and
-  every schedule, manual, bot or fork run never skip. `gate/local` is trust, not proof — never a required status alone. Push with
-  `GH_TOKEN` exported (`. scripts/load_env.sh`), else the write is refused and
+  every schedule, manual, bot or fork run never skip. `gate/local` is trust,
+  not proof — never a required status alone. Push with `GH_TOKEN` exported (`. scripts/load_env.sh`), else the write is refused and
   CI runs in full. Turn it off by committing `off`.
 - **CI pins CPython 3.12 and installs with `uv sync --locked`, deliberately.**
   `[tool.coverage.run] core = "sysmon"` needs ≥3.12 and coverage ≥7.10; below
