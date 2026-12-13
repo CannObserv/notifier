@@ -24,8 +24,15 @@ The conditions asserted here are the ones a reader cannot check by eye:
   SDK table went silent for five weeks (#103).
 * **The workflows' actions are covered too.** They drift the same way and are
   gated the same way (by themselves, on the bump PR).
+* **Every action is pinned as ``owner/action@<40-hex sha> # vX.Y.Z``** (#212),
+  ported from adopting-dependabot's asset, where ``SHA_PINS`` gates it. A tag
+  can be moved, and Dependabot proposes refs in the pin's own form: setup-uv
+  stopped floating majors at v8, so ``@v7`` was never proposed past v7.
+  ``context-cadence.yml`` is held too, since a re-render keeps an installed
+  SHA pin (gregoryfoster/skills#373).
 """
 
+import re
 import tomllib
 from pathlib import Path
 
@@ -35,6 +42,11 @@ import yaml
 from tests.ci.test_dependencies import REPO_ROOT, TABLES
 
 CONFIG = REPO_ROOT / ".github" / "dependabot.yml"
+WORKFLOWS = REPO_ROOT / ".github" / "workflows"
+
+_USES_LINE = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)(.*)$")
+_SHA_PIN = re.compile(r"^[^@]+@[0-9a-f]{40}$")
+_VERSION_COMMENT = re.compile(r"^\s+# v\d+\.\d+\.\d+$")
 
 
 def dependabot_directory(table: Path) -> str:
@@ -147,3 +159,64 @@ def test_uv_open_pr_limit_outlasts_a_full_backlog(block):
         f"limit {limit} can be filled by {runtime} runtime PRs and {grouped} group PRs; "
         f"raise open-pull-requests-limit"
     )
+
+
+def _workflow_docs() -> list[dict]:
+    return [yaml.safe_load(p.read_text()) or {} for p in sorted(WORKFLOWS.glob("*.y*ml"))]
+
+
+def _uses(node: object) -> list[str]:
+    """Every ``uses:`` value in a parsed workflow, at any depth."""
+    if isinstance(node, dict):
+        found = [node["uses"]] if isinstance(node.get("uses"), str) else []
+        return found + [u for value in node.values() for u in _uses(value)]
+    if isinstance(node, list):
+        return [u for item in node for u in _uses(item)]
+    return []
+
+
+def _uses_lines() -> list[tuple[str, int, str, str]]:
+    """Every ``uses:`` line as written, comment included: (file, line, ref, rest)."""
+    return [
+        (path.name, n, m.group(1), m.group(2))
+        for path in sorted(WORKFLOWS.glob("*.y*ml"))
+        for n, line in enumerate(path.read_text().splitlines(), 1)
+        if (m := _USES_LINE.match(line))
+    ]
+
+
+def _is_pinned(ref: str, rest: str) -> bool:
+    """A SHA pin with its version comment, or a ``./`` action in this repo."""
+    if ref.startswith("./"):
+        return True
+    return bool(_SHA_PIN.match(ref) and _VERSION_COMMENT.match(rest))
+
+
+def test_every_uses_line_is_read():
+    """The line scan sees every ``uses:`` the parser does, so none escapes the pin rule."""
+    parsed = sorted(u for doc in _workflow_docs() for u in _uses(doc))
+    assert parsed, "found no `uses:` under .github/workflows/: the derivation broke"
+    assert sorted(ref for _, _, ref, _ in _uses_lines()) == parsed, (
+        "the line scan and the parser disagree: write each step's `uses:` unquoted, on its own line"
+    )
+
+
+def test_every_action_is_sha_pinned_with_its_version():
+    bad = [
+        f"{name}:{n}: {ref}{rest}"
+        for name, n, ref, rest in _uses_lines()
+        if not _is_pinned(ref, rest)
+    ]
+    assert not bad, (
+        "pin each action as `owner/action@<40-hex sha> # vX.Y.Z`: a tag can be moved, and "
+        "a major-form pin stops once upstream stops floating majors (#212). Offending:\n  "
+        + "\n  ".join(bad)
+    )
+
+
+def test_the_pin_rule_reads_what_it_should():
+    """Guard the guard: a local action needs no SHA; a tag pin isn't one."""
+    assert _is_pinned("./.github/actions/setup", "")
+    assert not _is_pinned("actions/checkout@v7", "")
+    assert not _is_pinned("actions/checkout@" + "0" * 40, "")
+    assert _is_pinned("actions/checkout@" + "0" * 40, " # v7.0.1")
