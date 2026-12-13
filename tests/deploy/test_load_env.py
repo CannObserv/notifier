@@ -133,6 +133,19 @@ def test_loader_loads_both_files_in_order_and_exports_them(tmp_path):
     assert out["EXPORTED"] == "1", "loaded values reach child processes"
 
 
+def test_loader_drops_a_crlf_files_carriage_returns(tmp_path):
+    """The lifted parser drops a CRLF line's CR too (gregoryfoster/skills#756)."""
+    root, etc_env = _repo(tmp_path)
+    etc_env.write_bytes(b"SHARED=etc\r\nSPACED=two words\r\n")
+    (root / ".env").write_bytes(b'QUOTED="a b"\r\n')
+    result = _source(root)
+    assert result.returncode == 0, result.stderr
+    out = _out(result)
+    assert out["SHARED"] == "etc"
+    assert out["SPACED"] == "two words"
+    assert out["QUOTED"] == "a b"
+
+
 def test_loader_never_executes_env_file_content(tmp_path):
     """A ``$(...)`` value stays literal, and a bare command line is skipped."""
     root, etc_env = _repo(tmp_path)
