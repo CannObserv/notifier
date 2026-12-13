@@ -50,12 +50,13 @@ jobs:
       # fetch-depth: 0 because the push path rebases when a human commit lands
       # during the measurement, and rebasing on a depth-1 clone lacks the history
       # to replay onto.
-      # @v7, as in every other workflow here (#45/#48). The vendored template
-      # pins a SHA, v7.0.1 (gregoryfoster/skills#675: this job holds the key
-      # and write access, and a tag can be moved), and a re-render writes that
-      # over this line. #207 restored @v7 after its re-render; do the same, or
-      # keep the SHA deliberately. tests/ci/test_merge_mode.py holds the floor.
-      - uses: actions/checkout@v7
+      # Never below @v5: v4 targets Node 20, which runners force onto Node 24
+      # with a deprecation warning on every run (gregoryfoster/skills#163). A
+      # SHA pin, because this job holds the key and write access, and a tag can
+      # be moved (gregoryfoster/skills#675). The template's pin is a floor: a
+      # re-render keeps an installed SHA pin, or a tag above the template's, so
+      # a Dependabot bump survives (gregoryfoster/skills#373).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
           fetch-depth: 0

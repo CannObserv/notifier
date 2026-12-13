@@ -52,8 +52,7 @@ def test_cadence_render_matches_the_knob():
     assert rendered == merge_mode(), (
         f"context-cadence.yml is rendered for {rendered}, the knob says "
         f"{merge_mode()}. Re-render: bash skills/curating-context/scripts/"
-        f"install-cadence.sh --merge-mode {merge_mode()}, then restore the "
-        "checkout pin."
+        f"install-cadence.sh --merge-mode {merge_mode()}."
     )
 
 
