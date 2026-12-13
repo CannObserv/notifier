@@ -170,6 +170,12 @@ on GitHub, and its ruleset refuses a direct push. A ship is two passes
    sudo systemctl restart notifier notifier-dev
    ```
 
+`.skills/pr_merge` is committed `on-green`, so one "ship it" covers both
+passes. `pr-merge.sh merge` waits for every check on the pushed head to go
+green, then merges with `--match-head-commit`, and the post-merge pass runs
+next. A red or missing check, a timeout or a refusal stops it with nothing
+merged. `review` stops at the open PR instead.
+
 The daily skills refresh and the weekly `context-cadence.yml` follow the same
 knob: each opens or updates one standing PR instead of pushing. The cadence's
 PR is opened with `GITHUB_TOKEN`, which starts no checks, so the required ones

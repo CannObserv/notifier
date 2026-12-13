@@ -1,0 +1,3 @@
+# Merge a pr-mode ship once CI is green on its head (gregoryfoster/skills#760).
+# Operator decision 2026-12-13. `review` (or deleting this file) stops at the open PR.
+on-green
