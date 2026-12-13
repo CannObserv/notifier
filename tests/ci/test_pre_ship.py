@@ -141,6 +141,19 @@ def test_loads_both_files_in_order_and_exports_their_names(tmp_path):
     assert "WARN" not in result.stderr
 
 
+def test_crlf_env_file_loads_without_its_carriage_returns(tmp_path):
+    """A CRLF file's CR is dropped, so gh gets the token (gregoryfoster/skills#756)."""
+    root, etc_env = _repo(tmp_path)
+    etc_env.write_bytes(b"SHARED=etc\r\nSPACED=two words\r\n")
+    (root / ".env").write_bytes(b'QUOTED="a b"\r\n')
+    result = _run(root)
+    assert result.returncode == 0, result.stderr
+    out = _out(result)
+    assert out["SHARED"] == "etc"
+    assert out["SPACED"] == "two words"
+    assert out["QUOTED"] == "a b", "a CR after the closing quote kept the quotes"
+
+
 def test_env_file_content_is_never_executed(tmp_path):
     """A ``$(...)`` value stays literal, and a bare command line is skipped."""
     root, etc_env = _repo(tmp_path)
