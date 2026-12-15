@@ -178,8 +178,13 @@ merged. `review` stops at the open PR instead.
 
 The daily skills refresh and the weekly `context-cadence.yml` follow the same
 knob: each opens or updates one standing PR instead of pushing. The cadence's
-PR is opened with `GITHUB_TOKEN`, which starts no checks, so the required ones
-never report on it: close and reopen it to run them before merging.
+PR is opened with `GITHUB_TOKEN`, so GitHub holds its `pull_request` runs for
+approval (`action_required`, no jobs), and they expire as `failure` when it
+closes (gregoryfoster/skills#751). Before merging, start the required checks
+one of three ways, as its body says: push to the branch, approve the held
+runs, or close and reopen it. When a refresh bump changes `install-cadence.sh`
+(the hook logs it), re-run `install-cadence.sh --merge-mode pr` on the refresh
+branch and commit the workflow with `.gitattributes`, as #215 did.
 
 ## Shipping: the local-gate attestation (#182)
 
