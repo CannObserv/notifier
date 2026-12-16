@@ -129,13 +129,13 @@ uv run pytest -m integration           # integration tests (require live DB)
 uv run pytest --no-cov                 # skip coverage
 uv run ruff check .                    # lint
 uv run ruff format .                   # format
-uv run ruff format --check .           # format gate (CI's lint job + pre-ship.sh)
+uv run ruff format --check .           # format gate (CI's migrations job + pre-ship.sh)
 ```
 
 ## Lint & format gates
 
-`ruff check` and `ruff format --check` run as separate steps in CI's `lint`
-job, again in `pre-ship.sh` before pytest, and are wired into pre-commit — so
+`ruff check` and `ruff format --check` run as separate steps in CI's
+`migrations` job (the `lint` job until #163), again in `pre-ship.sh` before pytest, and are wired into pre-commit — so
 a plain `git commit` enforces them locally too:
 
 ```bash
@@ -210,10 +210,26 @@ GATE_STAMP=off bash skills/shipping-work/scripts/push.sh  # force a fresh gate r
 
 `ci.yml`'s `attest` job reads that status on the PR head, and `test` is
 skipped for an attested one. The merge commit on `main` is a new, unattested
-SHA, so `test` runs there. `lint` and `migrations` always run, and so
-does `test` on the daily schedule, a manual run, a tag, a bot's PR or a fork's.
+SHA, so `test` runs there — unless an unattested PR run already passed on its
+tree (below). `migrations`, which carries CI's ruff, never skips on
+attestation, and `test` runs on the daily schedule, a manual run, a tag, a
+bot's PR or a fork's.
 `gate/local` is trust, not proof: anyone with push access can post it, so it is
 never a required status on its own.
+
+**The tested-tree rule** (#163). On a push, `attest` runs
+`scripts/ci_tested.sh --gate attest "$GITHUB_SHA"`, a verbatim copy of
+init-project-fastapi's asset. A merge commit skips `test` and `migrations` when
+a pull_request run of `ci.yml` on its second parent passed with every job but
+`attest` green, and its `test` job's step `tested tree <sha>` names the merge
+commit's own tree. A base that moved under the PR, a direct push, or GitHub
+not answering runs in full. So does an attested PR's merge: its PR run skipped
+`test`, so it never counts. Ask the same question by hand:
+
+```bash
+CI_TESTED_TOKEN=$GH_TOKEN scripts/ci_tested.sh --repo CannObserv/notifier --gate attest <sha>
+# exit 0 tested (evidence JSON on stdout), 1 not (reason on stderr), 2 no answer
+```
 
 Turn it off by committing `off` to the knob: CI then runs in full on every
 commit, and `push.sh` pushes without gating.
@@ -221,7 +237,7 @@ commit, and `push.sh` pushes without gating.
 A third hook, `ruff-exclude-symlinks`, runs `scripts/check_ruff_exclude.py`
 on a commit that stages a symlink or a TOML file. A file symlink into
 `skills-vendor/` resolves locally and dangles in CI, so ruff passes here on
-exactly the commit that turns `lint` red on main (#45, #124); the script
+exactly the commit that turns CI's ruff red on main (#45, #124); the script
 reads the git index instead and refuses it, naming the `extend-exclude` entry
 to add (#126). Stdlib only, no database, so it can run as a hook where pytest
 cannot; `tests/ci/test_ruff_exclude.py` runs it again in CI:

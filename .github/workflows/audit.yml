@@ -20,10 +20,37 @@
 name: Dependency audit
 
 on:
+  # Push and pull_request run only when something the audit reads changed
+  # (#163); the schedule runs whatever changed, and is what reports an
+  # advisory published with no commit behind it. The inputs were measured,
+  # not reasoned: strace of `uv audit --locked` in both directories read each
+  # one's pyproject.toml, uv.lock, uv.toml and .python-version(s), and the
+  # pyproject.toml / uv.toml of every directory above it (workspace
+  # discovery), so `**/` covers them all. Replayed over 90 days of main:
+  # 323 of 407 pushes and 18 of 70 PRs skip, zero false skips. Eight red
+  # push runs on commits outside the filter in that window were advisories a
+  # scheduled run also reported within a day. The two lists stay identical:
+  # tests/ci/test_workflows.py.
   push:
     branches: [main]
+    paths:
+      - "**/pyproject.toml"
+      - "**/uv.lock"
+      - "**/uv.toml"
+      - "**/.python-version"
+      - "**/.python-versions"
+      - ".github/workflows/audit.yml"
+      - ".github/audit-canary.py"
   pull_request:
     branches: [main]
+    paths:
+      - "**/pyproject.toml"
+      - "**/uv.lock"
+      - "**/uv.toml"
+      - "**/.python-version"
+      - "**/.python-versions"
+      - ".github/workflows/audit.yml"
+      - ".github/audit-canary.py"
   schedule:
     - cron: "23 13 * * *"
   workflow_dispatch:

@@ -28,10 +28,18 @@ filed about. The rest are conditions a reader cannot see in the YAML:
   neither. ``test_release_tags.py`` would then find no tag, find no
   ``HEAD~1`` to compare against, and report green — a gate that has
   silently stopped being one (#50).
+* **A skip must rest on proof or on stated trust, never on silence (#163).**
+  ``migrations`` carries CI's ruff and never skips on attestation; ``test``
+  and ``migrations`` skip on a merge commit only when ``attest``'s
+  tested-tree rule found a passing PR run of the same tree, and a rule that
+  failed or never ran leaves them running.
 """
 
+import importlib.util
+import os
 import re
 import shlex
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -133,20 +141,36 @@ def test_ci_also_covers_pull_requests_and_manual_runs(ci):
 
 
 def test_ci_takes_read_only_permissions(ci):
-    """`statuses: read` is the attest job's, to read `gate/local` (#182).
-    Unlisted keys are none, so it must be named; nothing here writes."""
-    assert ci["permissions"] == {"contents": "read", "statuses": "read"}
+    """Both extra keys are the attest job's: `statuses: read` to read
+    `gate/local` (#182), `actions: read` for ci_tested.sh to list this
+    workflow's pull_request runs and their jobs (#163). Unlisted keys are
+    none, so each must be named; nothing here writes."""
+    assert ci["permissions"] == {"contents": "read", "statuses": "read", "actions": "read"}
 
 
-def test_ci_runs_lint_test_and_migrations(ci):
-    assert {"lint", "test", "migrations"} <= set(ci["jobs"])
+def test_ci_runs_attest_test_and_migrations_only(ci):
+    """No `lint` job: its ruff steps live in `migrations` (#163). A job per
+    few seconds of work pays its own checkout, uv sync and per-job minute.
+    Exactly these three, since ruleset 29389393 requires `test` and
+    `migrations` by name, and a `lint` coming back would report into a check
+    nothing requires any more."""
+    assert set(ci["jobs"]) == {ATTEST_JOB, "test", "migrations"}
 
 
 def test_lint_names_its_own_failure(ci):
-    """Separate steps, so a red run says whether it was style or format."""
-    runs = [step["run"] for step in steps(ci["jobs"]["lint"]) if "ruff" in step.get("run", "")]
-    assert "uv run ruff check ." in runs
-    assert "uv run ruff format --check ." in runs
+    """Separate, named steps in `migrations`, so a red run says whether it
+    was style, format or the migration chain without opening the log. In
+    `migrations`, not `test`, because `test` skips on an attested head and
+    `migrations` never does: CI's ruff stays proof there (#163)."""
+    ruff = {
+        step.get("name"): step["run"]
+        for step in steps(ci["jobs"]["migrations"])
+        if "ruff" in step.get("run", "")
+    }
+    assert ruff == {
+        "ruff check": "uv run ruff check .",
+        "ruff format --check": "uv run ruff format --check .",
+    }
 
 
 def test_test_job_database_carries_the_non_production_suffix(ci):
@@ -458,6 +482,96 @@ def test_no_audit_job_or_step_is_advisory(audit):
             assert "continue-on-error" not in step, f"audit.yml:{name} has an advisory step"
 
 
+# --- The audit's path filter (#163) --------------------------------------------
+#
+# Push and pull_request run the audit only when something it reads changed;
+# the schedule runs it daily whatever changed, and is what reports a newly
+# published advisory (the header's point). What `uv audit --locked` reads was
+# measured, not reasoned: strace over both matrix directories (2026-12-16,
+# uv 0.11) showed each directory's pyproject.toml, uv.lock, uv.toml,
+# .python-version(s), and the pyproject.toml / uv.toml of every directory
+# above it (workspace discovery: the SDK's audit reads the root pyproject).
+# Replayed over 90 days of main: 323 of 407 pushes and 18 of 70 PRs skip,
+# zero false skips.
+
+AUDIT_INPUT_NAMES = ("pyproject.toml", "uv.lock", "uv.toml", ".python-version", ".python-versions")
+
+
+def github_path_match(pattern: str, path: str) -> bool:
+    """GitHub's filter glob for the two shapes audit.yml uses: a literal path,
+    or `**/<literal>`, which also matches at the root (auditing-ci-cost trap
+    6). Anything else fails loudly rather than being half-evaluated."""
+    literal = pattern.removeprefix("**/")
+    assert not set(literal) & set("*?[]!+"), f"unsupported pattern {pattern!r}"
+    if pattern.startswith("**/"):
+        return path == literal or path.endswith("/" + literal)
+    return path == pattern
+
+
+def audit_paths(doc: dict, event_name: str) -> list[str]:
+    return triggers(doc)[event_name].get("paths", [])
+
+
+def audit_inputs(doc: dict) -> set[str]:
+    """Every file uv audit or this workflow reads, as repo paths, whether or
+    not it exists today: each input name in each audited directory and every
+    directory above it, the workflow and the canary's script."""
+    inputs = {".github/workflows/audit.yml", canary_script(doc).relative_to(REPO_ROOT).as_posix()}
+    for directory in audit_directories(doc):
+        parts = [] if directory == "." else directory.split("/")
+        for depth in range(len(parts) + 1):
+            prefix = "/".join(parts[:depth])
+            inputs |= {f"{prefix}/{name}" if prefix else name for name in AUDIT_INPUT_NAMES}
+    return inputs
+
+
+@pytest.mark.parametrize("event_name", ["push", "pull_request"])
+def test_audit_runs_on_change_only_when_an_input_changed(audit, event_name):
+    assert audit_paths(audit, event_name), f"audit.yml's {event_name} has no paths filter"
+
+
+def test_audit_filters_push_and_pull_request_identically(audit):
+    """Two copies of one list drift; a PR that ran the audit must not merge
+    into a push that skips it, or the reverse."""
+    assert audit_paths(audit, "push") == audit_paths(audit, "pull_request")
+
+
+def test_audit_schedule_and_dispatch_ignore_the_filter(audit):
+    """A filter on the schedule would silence the one run that finds an
+    advisory published with no commit behind it."""
+    on = triggers(audit)
+    assert "paths" not in (on.get("workflow_dispatch") or {})
+    assert all(set(entry) == {"cron"} for entry in on["schedule"])
+
+
+def test_audit_filter_matches_every_input(audit):
+    """Zero false skips: no change to a file the audit reads may skip it."""
+    patterns = audit_paths(audit, "push")
+    missed = sorted(
+        path
+        for path in audit_inputs(audit)
+        if not any(github_path_match(p, path) for p in patterns)
+    )
+    assert not missed, f"audit.yml's paths filter skips a change to {missed}"
+
+
+def test_audit_filter_skips_ordinary_code(audit):
+    """The filter must filter: a source or docs change skips the audit."""
+    patterns = audit_paths(audit, "push")
+    for path in ("src/api/main.py", "docs/ARCHITECTURE.md", ".github/workflows/ci.yml"):
+        assert not any(github_path_match(p, path) for p in patterns), path
+
+
+def test_path_matcher_follows_github():
+    assert github_path_match("**/uv.lock", "uv.lock")
+    assert github_path_match("**/uv.lock", "clients/python/uv.lock")
+    assert not github_path_match("**/uv.lock", "clients/python/uv.lock.bak")
+    assert not github_path_match("**/uv.lock", "notuv.lock")
+    assert github_path_match(".github/audit-canary.py", ".github/audit-canary.py")
+    with pytest.raises(AssertionError):
+        github_path_match("clients/**", "clients/python/uv.lock")
+
+
 # --- The local-gate attestation (#182, gregoryfoster/skills#688) -----------
 #
 # shipping-work's push.sh posts the commit status `gate/local` = success on a
@@ -543,13 +657,22 @@ def render(template: str, context: dict) -> str:
 REPO = "CannObserv/notifier"
 
 
-def event(name: str, *, attested: bool, ref: str = "refs/heads/main", **pr) -> dict:
-    """The context a run sees, with the attest job's output."""
+def event(
+    name: str,
+    *,
+    attested: bool,
+    tested: str | None = None,
+    ref: str = "refs/heads/main",
+    **pr,
+) -> dict:
+    """The context a run sees, with the attest job's outputs. `tested` is
+    unset (None) unless the tested-tree rule ran, which it does on a push."""
     context = {
         "github.event_name": name,
         "github.ref": ref,
         "github.repository": REPO,
         "needs.attest.outputs.attested": "yes" if attested else "no",
+        "needs.attest.outputs.tested": tested,
     }
     if name == "pull_request":
         context["github.event.pull_request.user.type"] = pr.get("user_type", "User")
@@ -616,13 +739,21 @@ def test_ci_runs_on_a_daily_schedule_off_the_audit_minute(ci, audit):
         assert cron not in audit_crons, f"{cron!r} is audit.yml's schedule"
 
 
-def test_attest_job_stays_a_status_read(attest_job):
-    """No checkout, no uv, no service: one API call, so the jobs that wait on
-    it wait seconds. That is also why python_jobs() may exempt it."""
+def test_attest_job_stays_light(attest_job):
+    """No uv, no service: a status read, and on a push a depth-2 checkout and
+    ci_tested.sh's few API calls, so the jobs that wait on it wait seconds.
+    That is also why python_jobs() may exempt it. The checkout is the
+    tested-tree rule's only and runs on a push alone: no other event has a
+    merge commit to read (#163)."""
     assert "services" not in attest_job
     for step in steps(attest_job):
-        assert "uses" not in step, f"attest runs {step['uses']}"
         assert "uv " not in step.get("run", "")
+        if "uses" in step:
+            assert step["uses"].startswith("actions/checkout@"), f"attest runs {step['uses']}"
+            assert step.get("if") == PUSH_ONLY
+            assert step.get("with") == {"fetch-depth": 2}, (
+                "the rule reads the commit and both parents"
+            )
 
 
 def test_attest_reads_the_combined_status_of_the_head_commit(attest_job):
@@ -671,15 +802,189 @@ def test_a_failed_status_read_runs_the_suite(ci):
     assert evaluate_if(ci["jobs"]["test"]["if"], context, upstream_ok=False)
 
 
-@pytest.mark.parametrize("job_name", ["lint", "migrations"])
-def test_lint_and_migrations_run_on_every_commit(ci, job_name):
-    """lint is cheap. migrations is the one check the local gate never makes:
-    shipping-work's gate runs ruff and pytest, and conftest builds schema with
-    create_all, so `alembic upgrade head` and `alembic check` run only here.
-    Skipping it on an attested push would leave a broken chain to surface on
-    deploy, which is what the job exists to prevent."""
-    job = ci["jobs"][job_name]
-    assert "if" not in job and "needs" not in job, f"{job_name} must not wait on or skip for attest"
+@pytest.mark.parametrize("case", HEAVY_TIER_CASES)
+def test_migrations_never_skips_on_attestation(ci, case):
+    """migrations is the one check the local gate never makes: shipping-work's
+    gate runs ruff and pytest, and conftest builds schema with create_all, so
+    `alembic upgrade head` and `alembic check` run only here. Skipping it on
+    an attested head would leave a broken chain to surface on deploy, which
+    is what the job exists to prevent. `gate/local` is trust; only a CI pass
+    of the same tree (the tested-tree rule, below) may skip it (#163)."""
+    context, _ = HEAVY_TIER_CASES[case]
+    assert evaluate_if(ci["jobs"]["migrations"]["if"], context), case
+
+
+# --- The tested-tree rule (#163, gregoryfoster/skills#537 step 11) -----------
+#
+# A merge commit whose tree a passing pull_request run already tested skips
+# `test` and `migrations` on its push run. init-project-fastapi's template
+# puts the rule in a separate `merge-check` job; here it is a step of
+# `attest`, which already runs on every event, so the rule adds no job. The
+# reader is scripts/ci_tested.sh, copied verbatim from the vendored asset and
+# run with `--gate attest`. It accepts a PR run only if every job but the
+# gate succeeded, so an attested PR (its `test` skipped) never counts, and
+# its merge commit runs in full: the clean-runner run #182 relies on.
+
+PUSH_ONLY = "github.event_name == 'push'"
+CI_TESTED = REPO_ROOT / "scripts" / "ci_tested.sh"
+CI_TESTED_ASSET = (
+    REPO_ROOT / "skills-vendor/gregoryfoster-skills/skills/init-project-fastapi/assets/ci_tested.sh"
+)
+VERIFY_CI = REPO_ROOT / "skills/coordinating-epics/scripts/_verify_ci.py"
+
+TESTED_TREE_CASES = {
+    "tested merge commit skips": (event("push", attested=False, tested="true"), False),
+    "untested push runs": (event("push", attested=False, tested="false"), True),
+    "a rule that never wrote runs": (event("push", attested=False, tested=None), True),
+    "a tested tree outranks every run-anyway clause": (
+        event("pull_request", attested=False, tested="true", user_type="Bot"),
+        False,
+    ),
+}
+
+
+def rule_step(attest_job: dict) -> dict:
+    found = [s for s in steps(attest_job) if "ci_tested.sh" in s.get("run", "")]
+    assert len(found) == 1, "attest needs exactly one step running scripts/ci_tested.sh"
+    return found[0]
+
+
+@pytest.mark.parametrize("job_name", ["test", "migrations"])
+@pytest.mark.parametrize("case", TESTED_TREE_CASES)
+def test_a_tested_tree_skips_test_and_migrations(ci, job_name, case):
+    context, runs = TESTED_TREE_CASES[case]
+    assert evaluate_if(ci["jobs"][job_name]["if"], context) is runs, case
+
+
+@pytest.mark.parametrize("job_name", ["test", "migrations"])
+def test_jobs_behind_the_rule_wait_on_attest(ci, job_name):
+    assert ci["jobs"][job_name].get("needs") in (ATTEST_JOB, [ATTEST_JOB])
+
+
+def test_a_failed_attest_runs_migrations(ci):
+    """attest failing (a refused status read, a broken rule) leaves its
+    outputs unset. Without `!cancelled()` GitHub's implicit success() would
+    skip migrations whenever attest failed."""
+    context = event("push", attested=False)
+    context["needs.attest.outputs.attested"] = None
+    assert evaluate_if(ci["jobs"]["migrations"]["if"], context, upstream_ok=False)
+
+
+def test_attest_exports_the_rule_verdict(attest_job):
+    step = rule_step(attest_job)
+    assert step.get("id"), "unnamed outputs cannot be read"
+    assert attest_job["outputs"]["tested"] == f"${{{{ steps.{step['id']}.outputs.tested }}}}"
+
+
+def test_the_rule_runs_on_a_push_alone(attest_job):
+    """Only a push has a merge commit to read. On a PR, a schedule or a
+    dispatch `tested` stays unset and everything runs."""
+    assert rule_step(attest_job).get("if") == PUSH_ONLY
+
+
+def test_the_rule_runs_after_the_status_read(attest_job):
+    """A refused status read fails attest before the rule writes anything,
+    so `tested` stays unset and the jobs run: fail open."""
+    names = [s.get("id") for s in steps(attest_job)]
+    assert names.index("read") < names.index(rule_step(attest_job)["id"])
+
+
+def test_the_rule_reads_with_the_job_token_from_env(attest_job):
+    """ci_tested.sh sends CI_TESTED_TOKEN from a file, never argv."""
+    step = rule_step(attest_job)
+    assert step["env"] == {"CI_TESTED_TOKEN": "${{ github.token }}"}
+    assert "github.token" not in step["run"]
+
+
+STUB_RULE = """#!/usr/bin/env bash
+printf '%s\\n' "$@" > "$GITHUB_WORKSPACE/args"
+[ "{code}" = 0 ] && echo '{{"id":1,"html_url":"https://example.invalid/run/1","tree":"t"}}'
+exit {code}
+"""
+
+
+@pytest.mark.parametrize(("code", "tested"), [(0, "true"), (1, "false"), (2, "false")])
+def test_the_rule_step_skips_only_on_a_clean_tested(attest_job, tmp_path, code, tested):
+    """Run the step's own script under GitHub's bash flags against a stub
+    ci_tested.sh: exit 0 alone sets `tested=true`; 1 (not tested) and 2 (no
+    usable answer) both run in full."""
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "ci_tested.sh").write_text(STUB_RULE.format(code=code))
+    output = tmp_path / "output"
+    output.touch()
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "GITHUB_WORKSPACE": str(tmp_path),
+        "GITHUB_OUTPUT": str(output),
+        "GITHUB_SHA": "f" * 40,
+    }
+    script = rule_step(attest_job)["run"]
+    done = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert output.read_text().splitlines() == [f"tested={tested}"]
+    assert (tmp_path / "args").read_text().split() == ["--gate", ATTEST_JOB, "f" * 40]
+
+
+def test_test_job_states_the_tree_it_tests(ci):
+    """The evidence ci_tested.sh reads from a PR run: a step named exactly
+    `tested tree <tree sha>`, after the checkout whose tree it names. On a
+    pull_request that is GitHub's merge of the head into the base."""
+    job_steps = steps(ci["jobs"]["test"])
+    named = [
+        i for i, s in enumerate(job_steps) if str(s.get("name", "")).startswith("tested tree ")
+    ]
+    assert len(named) == 1, "test needs one step named `tested tree ${{ … }}`"
+    reader_id = re.fullmatch(
+        r"tested tree \$\{\{ steps\.([\w-]+)\.outputs\.sha \}\}", job_steps[named[0]]["name"]
+    )
+    assert reader_id, job_steps[named[0]]["name"]
+    reader = [i for i, s in enumerate(job_steps) if s.get("id") == reader_id[1]]
+    assert reader and "git rev-parse 'HEAD^{tree}'" in job_steps[reader[0]]["run"]
+    checkout = next(
+        i for i, s in enumerate(job_steps) if str(s.get("uses", "")).startswith("actions/checkout")
+    )
+    assert checkout < reader[0] < named[0]
+
+
+def test_tree_step_prefix_is_the_readers(ci):
+    """The step name and ci_tested.sh's TREE_STEP must agree, or no PR run
+    ever counts and every merge commit runs in full, silently."""
+    assert 'TREE_STEP="tested tree"' in CI_TESTED.read_text()
+
+
+def test_ci_tested_is_the_vendored_asset_verbatim():
+    """Copied, not adapted: the coordinator's verify-ci.sh reads skips by the
+    same rule, so a local edit would make the two disagree on a skipped
+    merge commit. The gate's name is a flag, not an edit."""
+    if not CI_TESTED_ASSET.is_file():
+        pytest.skip("skills-vendor/ not checked out")
+    assert CI_TESTED.read_bytes() == CI_TESTED_ASSET.read_bytes(), (
+        "scripts/ci_tested.sh has drifted from init-project-fastapi/assets/ci_tested.sh"
+    )
+
+
+def test_ci_tested_is_executable():
+    assert os.access(CI_TESTED, os.X_OK)
+
+
+def test_the_coordinator_reads_the_skip_as_a_gate(ci):
+    """verify-ci.sh calls a job skipped on evidence a pass only when its `if:`
+    reads a gate's output negated, with the gate in its needs. Asked of the
+    coordinator's own parser, not restated here."""
+    if not VERIFY_CI.is_file():
+        pytest.skip("skills-vendor/ not checked out")
+    spec = importlib.util.spec_from_file_location("_verify_ci", VERIFY_CI)
+    verify_ci = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verify_ci)
+    gated, readers, _ = verify_ci.gates(ci)
+    assert gated == {"test": {ATTEST_JOB}, "migrations": {ATTEST_JOB}}
+    assert readers == {"test", "migrations"}
 
 
 # --- Concurrency (#194) -------------------------------------------------------
