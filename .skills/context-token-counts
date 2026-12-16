@@ -1,17 +1,17 @@
-# <bytes> <tokens> <path> — per-file token calibration (#145)
+# <bytes> <tokens> <path> — per-file token calibration (gregoryfoster/skills#145)
 # Written by measure-context.sh --exact; regenerate rather than hand-edit.
 # The offline estimators prefer a file's own last exact measurement to the
 # repo-wide figure in .skills/context-token-ratio, falling back to it for a
 # file never counted exactly or since drifted far from the size recorded here.
 15222 6170 AGENTS.md
-25907 9708 docs/ARCHITECTURE.md
-23642 9167 docs/COMMANDS.md
+25943 9730 docs/ARCHITECTURE.md
+24372 9450 docs/COMMANDS.md
 25946 10247 docs/DEPLOYMENT.md
 9600 3624 docs/RELEASING.md
 23085 8822 docs/SKILLS.md
 26709 9767 docs/SOCRATICODE.md
 1986 845 docs/reference/disk-gc.md
-15518 5630 docs/reference/drift-tests.md
+16100 5866 docs/reference/drift-tests.md
 2668 1097 docs/reference/exe-setup.md
 8229 3366 docs/reference/memory-reservation.md
 8673 3238 docs/reference/monitors.md
