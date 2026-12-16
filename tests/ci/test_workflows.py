@@ -33,6 +33,10 @@ filed about. The rest are conditions a reader cannot see in the YAML:
   and ``migrations`` skip on a merge commit only when ``attest``'s
   tested-tree rule found a passing PR run of the same tree, and a rule that
   failed or never ran leaves them running.
+* **No image may come from Docker Hub (#220).** Its auth outages fail every
+  job with a service container before a step runs. Docker resolves any name
+  whose first segment is not a host to Docker Hub, so the check follows
+  Docker's rule, not a list of spellings.
 """
 
 import importlib.util
@@ -319,6 +323,108 @@ def test_database_services_are_waited_for(ci, job_name):
     """Without a health check the job races container startup, and the failure
     surfaces as an intermittent red — the hardest kind to attribute."""
     assert "pg_isready" in postgres(ci["jobs"][job_name])["options"]
+
+
+# Docker Hub's hostnames. `docker.io` is what Docker normalizes a Hub name to;
+# the others are spellings of the same registry and the same auth.docker.io.
+DOCKER_HUB = {"docker.io", "index.docker.io", "registry-1.docker.io", "registry.hub.docker.com"}
+ECR_POSTGRES = "public.ecr.aws/docker/library/postgres:16"
+
+
+def registry_of(image: str) -> str:
+    """The registry Docker pulls ``image`` from, lower-cased.
+
+    Docker's own rule (distribution/reference ``splitDockerDomain``): the
+    first path segment names a registry only if it contains ``.`` or ``:``,
+    is ``localhost``, or has an upper-case letter. Any other name resolves to
+    Docker Hub — ``bitnami/postgresql`` as surely as ``postgres:16`` (#220).
+    """
+    first, slash, _ = image.partition("/")
+    if slash and ("." in first or ":" in first or first == "localhost" or first != first.lower()):
+        return first.lower()
+    return "docker.io"
+
+
+def workflow_images(doc: dict) -> list[tuple[str, str]]:
+    """Every image a workflow pulls, as ``(where, image)``.
+
+    A job's ``container`` (a string or a mapping), each of its ``services``,
+    and each step that runs ``uses: docker://…``, which pulls the same way.
+    """
+    images = []
+    for name, job in doc.get("jobs", {}).items():
+        container = job.get("container")
+        if container:
+            image = container if isinstance(container, str) else container.get("image")
+            images.append((f"{name}.container", image))
+        for service, spec in (job.get("services") or {}).items():
+            image = spec if isinstance(spec, str) else spec.get("image")
+            images.append((f"{name}.services.{service}", image))
+        for index, step in enumerate(steps(job)):
+            uses = step.get("uses", "")
+            if uses.startswith("docker://"):
+                images.append((f"{name}.steps[{index}]", uses.removeprefix("docker://")))
+    return images
+
+
+@pytest.mark.parametrize(
+    ("image", "registry"),
+    [
+        ("postgres:16", "docker.io"),
+        ("library/postgres:16", "docker.io"),
+        ("docker.io/library/postgres:16", "docker.io"),
+        ("index.docker.io/library/postgres:16", "index.docker.io"),
+        ("bitnami/postgresql:16", "docker.io"),
+        ("postgres@sha256:" + "0" * 64, "docker.io"),
+        (ECR_POSTGRES, "public.ecr.aws"),
+        ("mirror.gcr.io/library/postgres:16", "mirror.gcr.io"),
+        ("ghcr.io/owner/image:1", "ghcr.io"),
+        ("localhost/image", "localhost"),
+        ("localhost:5000/image", "localhost:5000"),
+        ("Registry/image", "registry"),
+    ],
+)
+def test_registry_resolution_follows_docker(image, registry):
+    assert registry_of(image) == registry
+
+
+def test_image_walk_reads_every_form_a_workflow_can_pull():
+    doc = {
+        "jobs": {
+            "a": {"container": "alpine:3", "steps": [{"uses": "docker://busybox"}]},
+            "b": {"container": {"image": "ghcr.io/o/i"}, "services": {"db": {"image": "redis"}}},
+        }
+    }
+    assert workflow_images(doc) == [
+        ("a.container", "alpine:3"),
+        ("a.steps[0]", "busybox"),
+        ("b.container", "ghcr.io/o/i"),
+        ("b.services.db", "redis"),
+    ]
+
+
+ALL_WORKFLOWS = sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")])
+
+
+@pytest.mark.parametrize("workflow", ALL_WORKFLOWS, ids=[w.name for w in ALL_WORKFLOWS])
+def test_no_workflow_image_resolves_to_docker_hub(workflow):
+    """When auth.docker.io fails, every job pulling from Docker Hub fails at
+    *Initialize containers* before a step runs, and main goes red with no
+    code at fault: 2026-09-18 and 2026-12-16, the only such failures in 90
+    days (#220). An image must name a registry Docker Hub's outages do not
+    reach. Globbed, so a new workflow is covered without an edit here."""
+    for where, image in workflow_images(load(workflow)):
+        assert "${{" not in image, f"{workflow.name}:{where} pulls an image this test cannot read"
+        assert registry_of(image) not in DOCKER_HUB, f"{workflow.name}:{where} pulls {image}"
+
+
+@pytest.mark.parametrize("job_name", ["test", "migrations"])
+def test_database_services_pull_postgres_16_from_ecr_public(ci, job_name):
+    """Not vacuous: the walk above finds both services. ECR Public's token
+    service is separate from Docker Hub's; mirror.gcr.io is a pull-through
+    cache of Docker Hub, independent only while the image is cached (#220)."""
+    images = dict(workflow_images(ci))
+    assert images[f"{job_name}.services.postgres"] == ECR_POSTGRES
 
 
 def test_test_job_checks_out_full_history_and_tags(ci):
