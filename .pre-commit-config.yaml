@@ -1,5 +1,5 @@
 # Local hooks only. Every entry shells out to `uv run`, so the hooks use the
-# exact tool versions pinned in uv.lock — the same ruff the CI lint job, the
+# exact tool versions pinned in uv.lock — the same ruff CI's migrations job, the
 # ship gate, and the review gate all use. No pinned hook revs to drift out of
 # sync, and no network needed to bootstrap a clone.
 #

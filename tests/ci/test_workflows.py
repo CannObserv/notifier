@@ -28,6 +28,11 @@ filed about. The rest are conditions a reader cannot see in the YAML:
   neither. ``test_release_tags.py`` would then find no tag, find no
   ``HEAD~1`` to compare against, and report green — a gate that has
   silently stopped being one (#50).
+* **A skip must rest on proof or on stated trust, never on silence (#163).**
+  ``migrations`` carries CI's ruff and never skips on attestation; ``test``
+  and ``migrations`` skip on a merge commit only when ``attest``'s
+  tested-tree rule found a passing PR run of the same tree, and a rule that
+  failed or never ran leaves them running.
 """
 
 import importlib.util
