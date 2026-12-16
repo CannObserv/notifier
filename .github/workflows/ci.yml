@@ -15,9 +15,32 @@
 # not proof — anyone with push access can post it — so it is never a required
 # status on its own; require the jobs that read it.
 #
-# Never skipped: `lint`, and `migrations`, which the local gate never runs
-# (it runs ruff and pytest; conftest builds schema with create_all). Nor is
-# `test` skipped for a schedule, a manual run, a tag, a bot's PR or a fork's.
+# Never skipped on attestation: `migrations`, which the local gate never
+# runs (it runs ruff and pytest; conftest builds schema with create_all), and
+# which carries CI's ruff since #163, so lint stays proof on an attested head.
+# Nor is `test` skipped for a schedule, a manual run, a tag, a bot's PR or a
+# fork's.
+#
+# The tested-tree rule (#163, gregoryfoster/skills#537 step 11). A merge
+# commit whose tree a passing pull_request run already tested skips `test`
+# and `migrations` on its push run: `attest` runs scripts/ci_tested.sh and
+# outputs `tested`. That is proof, not trust: a CI pass of the same tree. An
+# attested PR's run has `test` skipped, so it never counts, and its merge
+# commit runs in full: the clean-runner `test` such a PR gets.
+#
+# Departures from init-project-fastapi's template (references/github-ci.md),
+# each deliberate:
+# - Three jobs, not one `test`. `migrations` keeps its own empty database
+#   (see that job), and `attest` is #182's. Lint folds into `migrations`, not
+#   `test`: `test` skips on an attested head, so ruff there would be trust.
+# - No `merge-check` job. Its rule is a step of `attest`, which already runs
+#   on every event, so the skip costs no job of its own; `ci_tested.sh` takes
+#   `--gate attest`. verify-ci.sh reads any gate whose output a job's `if:`
+#   reads negated, so the coordinator reads the skip as it reads merge-check's.
+# - `uv sync --locked` per job, not `UV_LOCKED: "1"`: asserted by
+#   tests/ci/test_workflows.py, and the same lock check.
+# - `pull_request` on main only, a daily schedule and workflow_dispatch, SHA-
+#   pinned actions (#212), CPython 3.12 pinned, `timeout-minutes: 15`.
 name: CI
 
 on:
@@ -45,41 +68,24 @@ concurrency:
 
 permissions:
   contents: read
-  statuses: read # the attest job reads the combined status; unlisted keys are none
+  # Both the attest job's; unlisted keys are none. statuses: the combined
+  # status (gate/local). actions: ci_tested.sh lists this workflow's
+  # pull_request runs and their jobs (#163).
+  statuses: read
+  actions: read
 
 jobs:
-  lint:
+  attest:
+    # Did push.sh attest this commit's local gate? One API call, no checkout.
+    # On a push, also: did a pull_request run already test this tree (#163)?
     runs-on: ubuntu-latest
     # GitHub's default is 360 minutes. These jobs finish in under a minute, so
     # anything past this is wedged — a hung `uv sync`, or a postgres that never
     # comes up — and should stop burning runner time rather than sit there.
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Actions are SHA-pinned with their version (#212); Dependabot moves both.
-      # prune-cache stays at setup-uv v9+'s default, false (v7 pruned). The
-      # cache key hashes uv.lock, so an entry holds one lock's wheels and
-      # GitHub's 10 GB LRU bounds the rest; pruning only dropped pre-built
-      # wheels for the next run to download again. Same in every workflow.
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          python-version: "3.12"
-          enable-cache: true
-      - name: Install dependencies
-        run: uv sync --locked
-      # Two steps, not one: a red run should say whether it was a lint
-      # violation or a formatting one without anyone opening the log.
-      - name: ruff check
-        run: uv run ruff check .
-      - name: ruff format --check
-        run: uv run ruff format --check .
-
-  attest:
-    # One API call, no checkout: did push.sh attest this commit's local gate?
-    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       attested: ${{ steps.read.outputs.attested }}
+      tested: ${{ steps.rule.outputs.tested }}
     steps:
       - name: Read gate/local on the head commit
         id: read
@@ -97,18 +103,41 @@ jobs:
                 --jq '[.statuses[] | select(.context == "gate/local" and .state == "success")] | length')
           echo "attested=$([ "$n" -gt 0 ] && echo yes || echo no)" >>"$GITHUB_OUTPUT"
           echo "gate/local = success on $HEAD: $([ "$n" -gt 0 ] && echo yes || echo no)"
+      # The commit and both its parents: all the rule reads from git. Actions
+      # are SHA-pinned with their version (#212); Dependabot moves both.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'push'
+        with:
+          fetch-depth: 2
+      # After the status read, so a refused read fails this job before the
+      # rule writes: `tested` stays unset and everything runs. Fails open: only
+      # exit 0, a clean "tested", skips anything; 1 (not tested) and 2 (no
+      # usable answer from git or GitHub) run in full.
+      - name: Apply the tested-tree rule
+        id: rule
+        if: github.event_name == 'push'
+        env:
+          CI_TESTED_TOKEN: ${{ github.token }}
+        run: |
+          if evidence="$(bash "$GITHUB_WORKSPACE/scripts/ci_tested.sh" --gate attest "$GITHUB_SHA")"; then
+            echo "tested=true" >>"$GITHUB_OUTPUT"
+            echo "::notice title=tested tree::$evidence; test and migrations skip"
+          else
+            echo "tested=false" >>"$GITHUB_OUTPUT"
+          fi
 
   test:
     needs: attest
-    # Skipped only for an attested commit, on a branch push or a pull request,
-    # and never for a bot's PR or a fork's: neither came from a local gate.
+    # Skipped for a tested tree (see the header), and for an attested commit
+    # on a branch push or a pull request, never a bot's PR or a fork's:
+    # neither came from a local gate.
     # Job level, so a skip never starts the Postgres container (~21s of the
     # job). `!cancelled()` replaces the implicit success(): a failed attest
     # read leaves `attested` unset, and the suite runs. Every line at one
     # indent, so `>-` folds the condition to one line: a more-indented line
     # keeps its newline (auditing-ci-cost traps.md #7).
     if: >-
-      !cancelled() && (
+      !cancelled() && needs.attest.outputs.tested != 'true' && (
       needs.attest.outputs.attested != 'yes'
       || (github.event_name != 'push' && github.event_name != 'pull_request')
       || startsWith(github.ref, 'refs/tags/')
@@ -148,6 +177,16 @@ jobs:
           # silently stops being one. The test refuses a shallow checkout
           # rather than reporting green; this is what keeps it from having to.
           fetch-depth: 0
+      # What this run tests, where ci_tested.sh reads it: the next step's
+      # name. On a pull request it is GitHub's merge of the head into the
+      # base. A later push of that merge skips only if its tree is this one.
+      - name: Read the tested tree
+        id: tree
+        run: echo "sha=$(git rev-parse 'HEAD^{tree}')" >>"$GITHUB_OUTPUT"
+      - name: tested tree ${{ steps.tree.outputs.sha }}
+        env:
+          TREE: ${{ steps.tree.outputs.sha }}
+        run: echo "$TREE"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # Pinned because [tool.coverage.run] core = "sysmon" needs CPython
@@ -170,6 +209,11 @@ jobs:
     # builds schema with Base.metadata.create_all, so a broken migration chain
     # never surfaces in pytest — it surfaces on deploy. The local gate never
     # runs alembic either, so an attestation never skips this job (#182).
+    # It also runs CI's ruff (#163): never skipped on attestation, so lint is
+    # proof on every head. Skipped only for a tested tree, whose PR run ran
+    # all of this on the same tree. `!cancelled()`: a failed attest runs it.
+    needs: attest
+    if: ${{ !cancelled() && needs.attest.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -195,12 +239,22 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://notifier:notifier@localhost:5432/notifier_migrations_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # prune-cache stays at setup-uv v9+'s default, false (v7 pruned). The
+      # cache key hashes uv.lock, so an entry holds one lock's wheels and
+      # GitHub's 10 GB LRU bounds the rest; pruning only dropped pre-built
+      # wheels for the next run to download again. Same in every workflow.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
           enable-cache: true
       - name: Install dependencies
         run: uv sync --locked
+      # Two steps, not one: a red run should say whether it was a lint
+      # violation or a formatting one without anyone opening the log.
+      - name: ruff check
+        run: uv run ruff check .
+      - name: ruff format --check
+        run: uv run ruff format --check .
       - name: Migrate an empty database from scratch
         run: uv run alembic upgrade head
       - name: Fail on model/migration drift
