@@ -39,6 +39,10 @@
 #   reads negated, so the coordinator reads the skip as it reads merge-check's.
 # - `uv sync --locked` per job, not `UV_LOCKED: "1"`: asserted by
 #   tests/ci/test_workflows.py, and the same lock check.
+# - The Postgres service image comes from ECR Public
+#   (public.ecr.aws/docker/library/postgres:16), not Docker Hub's
+#   postgres:16: Hub's auth outages failed every DB-backed job (#220). Until
+#   gregoryfoster/skills#793 changes the template; then adopt its form.
 # - `pull_request` on main only, a daily schedule and workflow_dispatch, SHA-
 #   pinned actions (#212), CPython 3.12 pinned, `timeout-minutes: 15`.
 name: CI
@@ -149,7 +153,16 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16
+        # ECR Public's copy of the official image, not Docker Hub's: when
+        # auth.docker.io fails, a Hub pull fails this job at "Initialize
+        # containers" before any step runs, and main goes red with no code at
+        # fault (2026-09-18, 2026-12-16; #220). ECR Public's token service is
+        # separate from Docker Hub's, and its postgres:16 index digest matched
+        # Docker Hub's when probed (2026-12-16). mirror.gcr.io was the other
+        # candidate: a pull-through cache of Docker Hub, independent only
+        # while cached.
+        # tests/ci/test_workflows.py refuses any image that resolves to Hub.
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_USER: notifier
           POSTGRES_PASSWORD: notifier
@@ -218,7 +231,8 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16
+        # ECR Public, not Docker Hub: see the test job's service (#220).
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_USER: notifier
           POSTGRES_PASSWORD: notifier
