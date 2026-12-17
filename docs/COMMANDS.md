@@ -208,7 +208,7 @@ GATE_STAMP=off bash skills/shipping-work/scripts/push.sh  # force a fresh gate r
    statuses: Read and write**, or `GH_TOKEN` not exported) still pushes; CI
    then runs in full. Never post the status by hand.
 
-`ci.yml`'s `attest` job reads that status on the PR head, and `test` is
+`ci.yml`'s `merge-check` job reads that status on the PR head, and `test` is
 skipped for an attested one. The merge commit on `main` is a new, unattested
 SHA, so `test` runs there — unless an unattested PR run already passed on its
 tree (below). `migrations`, which carries CI's ruff, never skips on
@@ -217,17 +217,23 @@ bot's PR or a fork's.
 `gate/local` is trust, not proof: anyone with push access can post it, so it is
 never a required status on its own.
 
-**The tested-tree rule** (#163). On a push, `attest` runs
-`scripts/ci_tested.sh --gate attest "$GITHUB_SHA"`, a verbatim copy of
-init-project-fastapi's asset. A merge commit skips `test` and `migrations` when
-a pull_request run of `ci.yml` on its second parent passed with every job but
-`attest` green, and its `test` job's step `tested tree <sha>` names the merge
+**The tested-tree rule** (#163). On a push, `merge-check` runs
+`scripts/ci_tested.sh "$GITHUB_SHA"`, a verbatim copy of init-project-fastapi's
+asset, whose default gate is `merge-check`. A merge commit skips `test` and
+`migrations` when a pull_request run of `ci.yml` on its second parent passed
+with every job green (`merge-check` may also be skipped), and its `test` job's step `tested tree <sha>` names the merge
 commit's own tree. A base that moved under the PR, a direct push, or GitHub
 not answering runs in full. So does an attested PR's merge: its PR run skipped
-`test`, so it never counts. Ask the same question by hand:
+`test`, so it never counts.
+
+**One gate, by the deploy core's name** (#228). deploying-releases' core
+reads a push run three ways: `merge-check` passed and every other job skipped
+(a tested tree, its evidence read again), no job skipped (an ordinary pass), or
+a mix (partly skipped, never a pass). The name is fixed in the core, so the
+attestation read and the rule share the one job. Ask the same question by hand:
 
 ```bash
-CI_TESTED_TOKEN=$GH_TOKEN scripts/ci_tested.sh --repo CannObserv/notifier --gate attest <sha>
+CI_TESTED_TOKEN=$GH_TOKEN scripts/ci_tested.sh --repo CannObserv/notifier <sha>
 # exit 0 tested (evidence JSON on stdout), 1 not (reason on stderr), 2 no answer
 ```
 

@@ -8,10 +8,10 @@
 # The local-gate attestation (#182, gregoryfoster/skills#688). With
 # .skills/attest-local-gate committed as `on`, shipping-work's push.sh runs
 # the local gate (scripts/pre-ship.sh) on the exact tree, pushes, and posts
-# the commit status `gate/local` = success on that SHA. The `attest` job reads
-# it, and `test` is skipped for an attested push or a person's PR. So a green
-# run on such a commit did not run pytest here: the local gate did, and the
-# daily schedule re-runs everything on a clean runner. `gate/local` is trust,
+# the commit status `gate/local` = success on that SHA. The `merge-check` job
+# reads it, and `test` is skipped for an attested push or a person's PR. So a
+# green run on such a commit did not run pytest here: the local gate did, and
+# the daily schedule re-runs everything on a clean runner. `gate/local` is trust,
 # not proof — anyone with push access can post it — so it is never a required
 # status on its own; require the jobs that read it.
 #
@@ -23,26 +23,32 @@
 #
 # The tested-tree rule (#163, gregoryfoster/skills#537 step 11). A merge
 # commit whose tree a passing pull_request run already tested skips `test`
-# and `migrations` on its push run: `attest` runs scripts/ci_tested.sh and
-# outputs `tested`. That is proof, not trust: a CI pass of the same tree. An
-# attested PR's run has `test` skipped, so it never counts, and its merge
+# and `migrations` on its push run: `merge-check` runs scripts/ci_tested.sh
+# and outputs `tested`. That is proof, not trust: a CI pass of the same tree.
+# An attested PR's run has `test` skipped, so it never counts, and its merge
 # commit runs in full: the clean-runner `test` such a PR gets.
+#
+# One gate job, named `merge-check` as the template names it (#228). The
+# deploying-releases core reads a tested-tree skip only from a job of that
+# name, and reads a push run three ways: the gate passed and every other job
+# skipped (a tested tree), no job skipped (an ordinary pass), or a mix
+# (partly skipped, never a pass). A second gate job beside it would make
+# every push run a mix, so the attestation read lives here too.
 #
 # Departures from init-project-fastapi's template (references/github-ci.md),
 # each deliberate:
 # - Three jobs, not one `test`. `migrations` keeps its own empty database
-#   (see that job), and `attest` is #182's. Lint folds into `migrations`, not
-#   `test`: `test` skips on an attested head, so ruff there would be trust.
-# - No `merge-check` job. Its rule is a step of `attest`, which already runs
-#   on every event, so the skip costs no job of its own; `ci_tested.sh` takes
-#   `--gate attest`. verify-ci.sh reads any gate whose output a job's `if:`
-#   reads negated, so the coordinator reads the skip as it reads merge-check's.
+#   (see that job). Lint folds into `migrations`, not `test`: `test` skips on
+#   an attested head, so ruff there would be trust.
+# - `merge-check` runs on every event, not on a push alone, and also reads
+#   `gate/local` (#182). So it concludes success on a pull request, where the
+#   template's is skipped; ci_tested.sh and the core accept either there.
+# - The attestation is job-level: an attested head's `test` is skipped, which
+#   every reader refuses as evidence, so gregoryfoster/skills#800's
+#   `tested tree attested` step is not needed.
 # - `uv sync --locked` per job, not `UV_LOCKED: "1"`: asserted by
 #   tests/ci/test_workflows.py, and the same lock check.
-# - The Postgres service image comes from ECR Public
-#   (public.ecr.aws/docker/library/postgres:16), not Docker Hub's
-#   postgres:16: Hub's auth outages failed every DB-backed job (#220). Until
-#   gregoryfoster/skills#793 changes the template; then adopt its form.
+# - Permissions at the workflow's level, not the gate's.
 # - `pull_request` on main only, a daily schedule and workflow_dispatch, SHA-
 #   pinned actions (#212), CPython 3.12 pinned, `timeout-minutes: 15`.
 name: CI
@@ -72,16 +78,19 @@ concurrency:
 
 permissions:
   contents: read
-  # Both the attest job's; unlisted keys are none. statuses: the combined
+  # Both the merge-check job's; unlisted keys are none. statuses: the combined
   # status (gate/local). actions: ci_tested.sh lists this workflow's
   # pull_request runs and their jobs (#163).
   statuses: read
   actions: read
 
 jobs:
-  attest:
-    # Did push.sh attest this commit's local gate? One API call, no checkout.
-    # On a push, also: did a pull_request run already test this tree (#163)?
+  merge-check:
+    # The one gate (#228). Did push.sh attest this commit's local gate? One
+    # API call, no checkout. On a push, also: did a pull_request run already
+    # test this tree (#163)? The name is the deploy core's and ci_tested.sh's
+    # default: renaming it makes the core refuse every tested-tree merge.
+    name: merge-check
     runs-on: ubuntu-latest
     # GitHub's default is 360 minutes. These jobs finish in under a minute, so
     # anything past this is wedged — a hung `uv sync`, or a postgres that never
@@ -123,7 +132,7 @@ jobs:
         env:
           CI_TESTED_TOKEN: ${{ github.token }}
         run: |
-          if evidence="$(bash "$GITHUB_WORKSPACE/scripts/ci_tested.sh" --gate attest "$GITHUB_SHA")"; then
+          if evidence="$(bash "$GITHUB_WORKSPACE/scripts/ci_tested.sh" "$GITHUB_SHA")"; then
             echo "tested=true" >>"$GITHUB_OUTPUT"
             echo "::notice title=tested tree::$evidence; test and migrations skip"
           else
@@ -131,18 +140,18 @@ jobs:
           fi
 
   test:
-    needs: attest
+    needs: merge-check
     # Skipped for a tested tree (see the header), and for an attested commit
     # on a branch push or a pull request, never a bot's PR or a fork's:
     # neither came from a local gate.
     # Job level, so a skip never starts the Postgres container (~21s of the
-    # job). `!cancelled()` replaces the implicit success(): a failed attest
-    # read leaves `attested` unset, and the suite runs. Every line at one
-    # indent, so `>-` folds the condition to one line: a more-indented line
-    # keeps its newline (auditing-ci-cost traps.md #7).
+    # job). `!cancelled()` replaces the implicit success(): a failed
+    # merge-check read leaves `attested` unset, and the suite runs. Every line
+    # at one indent, so `>-` folds the condition to one line: a more-indented
+    # line keeps its newline (auditing-ci-cost traps.md #7).
     if: >-
-      !cancelled() && needs.attest.outputs.tested != 'true' && (
-      needs.attest.outputs.attested != 'yes'
+      !cancelled() && needs.merge-check.outputs.tested != 'true' && (
+      needs.merge-check.outputs.attested != 'yes'
       || (github.event_name != 'push' && github.event_name != 'pull_request')
       || startsWith(github.ref, 'refs/tags/')
       || (github.event_name == 'pull_request'
@@ -224,9 +233,10 @@ jobs:
     # runs alembic either, so an attestation never skips this job (#182).
     # It also runs CI's ruff (#163): never skipped on attestation, so lint is
     # proof on every head. Skipped only for a tested tree, whose PR run ran
-    # all of this on the same tree. `!cancelled()`: a failed attest runs it.
-    needs: attest
-    if: ${{ !cancelled() && needs.attest.outputs.tested != 'true' }}
+    # all of this on the same tree. `!cancelled()`: a failed merge-check runs
+    # it.
+    needs: merge-check
+    if: ${{ !cancelled() && needs.merge-check.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
