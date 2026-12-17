@@ -5,7 +5,7 @@ description = "Multi-tenant notifications service: Apprise-backed dispatcher wit
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.165.2,<0.166",
+    "fastapi>=0.168.0,<0.169",
     # The ASGI framework under fastapi. Declared so Dependabot proposes its
     # bumps as their own PRs: undeclared, 1.7.0 -> 1.10.0 reached the lock only
     # because #144 went looking (#196). src/api/timing.py has imported it
@@ -49,14 +49,14 @@ dev = [
     # to httpx with a StarletteDeprecationWarning (#144). Nothing here imports
     # it directly: tests/ci/test_testclient.py imports fastapi.testclient.
     # The floor is the SDK's locked, tested version.
-    "httpx2>=2.18.0,<3",
+    "httpx2>=2.18.1,<3",
     # tests/ci/ parses pyproject.toml's own specifiers (#30). Present
     # transitively, but declared here because the tests import it directly.
     "packaging>=26.4,<27",
     # tests/ci/ parses .github/workflows/*.yml. Available transitively via
     # pre-commit, but declared here because the tests import it directly.
     "pyyaml>=6.0.4,<7",
-    "ruff>=0.17.6,<0.18",
+    "ruff>=0.17.7,<0.18",
 ]
 
 [tool.pytest.ini_options]
