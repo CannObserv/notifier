@@ -201,7 +201,7 @@ say them, and a skill defers to AGENTS.md.
 | `orchestrating-issue-backlog` | gregoryfoster-skills symlink | |
 | `patching-hosts` | gregoryfoster-skills symlink | Triggers: `patch the host`, `OS updates`, `apply updates`, `needrestart`. Reads the committed knob `.skills/patching-hosts` (#113); never edit the vendored copy, and file what it gets wrong upstream with the owner's approval |
 | `reviewing-architecture` | gregoryfoster-skills symlink | |
-| `reviewing-code-python-fastapi` | gregoryfoster-skills symlink | |
+| `reviewing-code` | gregoryfoster-skills symlink | Replaced `reviewing-code-python-fastapi` in #221, when the vendor folded its variants into one skill (gregoryfoster/skills#536); the doctor repointed the links. It detects the stack and loads the python, service and fastapi clauses here. It runs ruff and an import check of `.skills/import-targets`, and never pytest |
 | `shipping-work` | gregoryfoster-skills symlink | Replaced `shipping-work-python-fastapi` (an override until #153) in #162; the gate detects `uv` and `fastapi` itself. Step 1 runs repo-root `scripts/pre-ship.sh`, which loads `/etc/notifier/.env` and the `.env` (the primary checkout's, from a worktree) and execs the vendored gate; see [Override drift](#override-drift). Step 1.5 is tailored in both halves — `.skills/doc-sensitive-paths` (#47) and `.skills/doc-sections` (#65), guarded by `tests/ci/test_doc_sensitive_paths.py` and `tests/ci/test_doc_sections.py`. `.skills/import-targets` names `src.api.main` for the import check, which the `[project]` name would skip (#162). Units, databases and dev port come from AGENTS.md § Server Lifecycle |
 | `subagent-driven-development` | obra-superpowers symlink | |
 | `systematic-debugging` | obra-superpowers symlink | |
