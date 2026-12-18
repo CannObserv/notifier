@@ -24,9 +24,11 @@ Two env files, loaded in order:
 ```
 
 `notifier.service` loads `/etc/notifier/.env` alone, never the repo `.env`
-(#154). `notifier-dev.service` gets both through `scripts/dev_server.sh`,
-which sources the loader and then hands each `uv run` a named allowlist, so
-no repo `.env` token reaches the server, by hand or under the unit (#158).
+(#154). `scripts/dev_server.sh` sources the loader, then runs its own
+tree's `.venv` binaries, never `uv`, under a named allowlist, so no repo
+`.env` token reaches the server, by hand or under the unit (#158). Once #223
+cuts over, the unit's `DEV_DATABASE_URL` comes from `/etc/notifier/dev.env`
+instead, and a hand-run server needs a synced `.venv` (`uv sync`).
 
 **Loading these leaves `DATABASE_URL` pointing at production.** That is the
 intended target for `alembic upgrade head` — on this single-VM setup `main`
