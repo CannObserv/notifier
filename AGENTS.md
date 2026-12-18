@@ -20,7 +20,7 @@ Python ≥3.12, uv, pytest, ruff.
 
 ## Continuous Integration
 
-`.github/workflows/ci.yml` runs `attest`, `test`, and `migrations` (ruff
+`.github/workflows/ci.yml` runs `merge-check`, `test`, and `migrations` (ruff
 included, #163) on push to main, PRs, manual dispatch and daily at 11:41 UTC. `sdk-staleness.yml` runs on
 all but the schedule when `src/api/**`, `scripts/dump_openapi.py`,
 `clients/python/**`, or the root `pyproject.toml`/`uv.lock` changes. `audit.yml` runs `uv audit`
@@ -34,15 +34,17 @@ Never re-derive these from the YAML:
 - **An attested PR head skips CI's `test` job** (#182). With
   `.skills/attest-local-gate` committed `on`, shipping-work's `push.sh` gates
   the exact tree, pushes the branch and posts `gate/local` = success; `ci.yml`'s
-  `attest` job reads it on the PR head. The merge commit on main is unattested,
+  `merge-check` job reads it on the PR head. The merge commit on main is unattested,
   so `test` runs there. `migrations` (the gate never runs alembic; it carries
   CI's ruff) and every schedule, manual, bot or fork run never skip on it. `gate/local` is trust,
   not proof — never a required status alone. Push with `GH_TOKEN` exported (`. scripts/load_env.sh`), else the write is refused and
   CI runs in full. Turn it off by committing `off`.
 - **A merge commit whose tree a passing PR run tested skips `test` and
-  `migrations`** (#163): `attest` runs `scripts/ci_tested.sh --gate attest` on a
-  push. Proof, not trust. An attested PR's run never counts (`test` skipped),
-  so its merge commit still runs in full.
+  `migrations`** (#163): `merge-check` runs `scripts/ci_tested.sh` on a push.
+  Proof, not trust. An attested PR's run never counts (`test` skipped), so its
+  merge commit still runs in full. **One gate job, named `merge-check`**
+  (#228): the deploying-releases core reads a tested-tree skip from that name
+  alone, and refuses a push run partly skipped.
 - **CI pins CPython 3.12 and installs with `uv sync --locked`, deliberately.**
   `[tool.coverage.run] core = "sysmon"` needs ≥3.12 and coverage ≥7.10; below
   either it falls back silently and reports ~6 points low against the live

@@ -30,7 +30,7 @@ filed about. The rest are conditions a reader cannot see in the YAML:
   silently stopped being one (#50).
 * **A skip must rest on proof or on stated trust, never on silence (#163).**
   ``migrations`` carries CI's ruff and never skips on attestation; ``test``
-  and ``migrations`` skip on a merge commit only when ``attest``'s
+  and ``migrations`` skip on a merge commit only when ``merge-check``'s
   tested-tree rule found a passing PR run of the same tree, and a rule that
   failed or never ran leaves them running.
 * **No image may come from Docker Hub (#220).** Its auth outages fail every
@@ -40,9 +40,11 @@ filed about. The rest are conditions a reader cannot see in the YAML:
 """
 
 import importlib.util
+import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -58,7 +60,7 @@ CI = WORKFLOWS / "ci.yml"
 STALENESS = WORKFLOWS / "sdk-staleness.yml"
 AUDIT = WORKFLOWS / "audit.yml"
 CANARY_STEP_PATTERN = "uv audit --script"
-ATTEST_JOB = "attest"
+GATE_JOB = "merge-check"
 ATTEST_CONTEXT = "gate/local"
 
 # PyYAML resolves a bare `on:` key to the boolean True (the YAML 1.1 "Norway
@@ -94,13 +96,13 @@ def run_tokens(job: dict) -> list[str]:
 
 
 def python_jobs(doc: dict) -> list[tuple[str, dict]]:
-    """Every job but ``attest``, which runs no Python (#182).
+    """Every job but ``merge-check``, which runs no Python (#182, #228).
 
     Exempt by name, not by "has no uv step": a job that dropped its uv steps
     by mistake must still fail the pin and lockfile checks, and
-    test_attest_job_stays_a_status_read keeps the exemption honest.
+    test_gate_job_stays_a_status_read keeps the exemption honest.
     """
-    return [(name, job) for name, job in doc["jobs"].items() if name != ATTEST_JOB]
+    return [(name, job) for name, job in doc["jobs"].items() if name != GATE_JOB]
 
 
 def postgres(job: dict) -> dict:
@@ -145,20 +147,20 @@ def test_ci_also_covers_pull_requests_and_manual_runs(ci):
 
 
 def test_ci_takes_read_only_permissions(ci):
-    """Both extra keys are the attest job's: `statuses: read` to read
+    """Both extra keys are the merge-check job's: `statuses: read` to read
     `gate/local` (#182), `actions: read` for ci_tested.sh to list this
     workflow's pull_request runs and their jobs (#163). Unlisted keys are
     none, so each must be named; nothing here writes."""
     assert ci["permissions"] == {"contents": "read", "statuses": "read", "actions": "read"}
 
 
-def test_ci_runs_attest_test_and_migrations_only(ci):
+def test_ci_runs_merge_check_test_and_migrations_only(ci):
     """No `lint` job: its ruff steps live in `migrations` (#163). A job per
     few seconds of work pays its own checkout, uv sync and per-job minute.
     Exactly these three, since ruleset 29389393 requires `test` and
     `migrations` by name, and a `lint` coming back would report into a check
     nothing requires any more."""
-    assert set(ci["jobs"]) == {ATTEST_JOB, "test", "migrations"}
+    assert set(ci["jobs"]) == {GATE_JOB, "test", "migrations"}
 
 
 def test_lint_names_its_own_failure(ci):
@@ -681,7 +683,7 @@ def test_path_matcher_follows_github():
 # --- The local-gate attestation (#182, gregoryfoster/skills#688) -----------
 #
 # shipping-work's push.sh posts the commit status `gate/local` = success on a
-# SHA whose tree passed the local gate. ci.yml reads it in a small `attest`
+# SHA whose tree passed the local gate. ci.yml reads it in a small `merge-check`
 # job and skips the `test` job for that commit, at job level so its Postgres
 # container never starts. The cases below are the contract: an attested push
 # or a person's PR skips; a schedule, a manual run, a tag, a bot's PR, a
@@ -771,14 +773,14 @@ def event(
     ref: str = "refs/heads/main",
     **pr,
 ) -> dict:
-    """The context a run sees, with the attest job's outputs. `tested` is
+    """The context a run sees, with the merge-check job's outputs. `tested` is
     unset (None) unless the tested-tree rule ran, which it does on a push."""
     context = {
         "github.event_name": name,
         "github.ref": ref,
         "github.repository": REPO,
-        "needs.attest.outputs.attested": "yes" if attested else "no",
-        "needs.attest.outputs.tested": tested,
+        "needs.merge-check.outputs.attested": "yes" if attested else "no",
+        "needs.merge-check.outputs.tested": tested,
     }
     if name == "pull_request":
         context["github.event.pull_request.user.type"] = pr.get("user_type", "User")
@@ -809,9 +811,9 @@ HEAVY_TIER_CASES = {
 
 
 @pytest.fixture(scope="module")
-def attest_job(ci) -> dict:
-    assert ATTEST_JOB in ci["jobs"], "ci.yml has no attest job (#182)"
-    return ci["jobs"][ATTEST_JOB]
+def gate_job(ci) -> dict:
+    assert GATE_JOB in ci["jobs"], "ci.yml has no merge-check job (#182, #228)"
+    return ci["jobs"][GATE_JOB]
 
 
 def test_evaluator_reads_the_upstream_reference_condition():
@@ -824,7 +826,7 @@ def test_evaluator_reads_the_upstream_reference_condition():
       || (github.event_name == 'pull_request'
           && (github.event.pull_request.user.type == 'Bot'
               || github.event.pull_request.head.repo.full_name != github.repository))"""
-    upstream = upstream.replace("steps.attest", "needs.attest")
+    upstream = upstream.replace("steps.attest", "needs.merge-check")
     for case, (context, runs) in HEAVY_TIER_CASES.items():
         assert evaluate_if(upstream, context) is runs, case
 
@@ -845,29 +847,29 @@ def test_ci_runs_on_a_daily_schedule_off_the_audit_minute(ci, audit):
         assert cron not in audit_crons, f"{cron!r} is audit.yml's schedule"
 
 
-def test_attest_job_stays_light(attest_job):
+def test_gate_job_stays_light(gate_job):
     """No uv, no service: a status read, and on a push a depth-2 checkout and
     ci_tested.sh's few API calls, so the jobs that wait on it wait seconds.
     That is also why python_jobs() may exempt it. The checkout is the
     tested-tree rule's only and runs on a push alone: no other event has a
     merge commit to read (#163)."""
-    assert "services" not in attest_job
-    for step in steps(attest_job):
+    assert "services" not in gate_job
+    for step in steps(gate_job):
         assert "uv " not in step.get("run", "")
         if "uses" in step:
-            assert step["uses"].startswith("actions/checkout@"), f"attest runs {step['uses']}"
+            assert step["uses"].startswith("actions/checkout@"), f"merge-check runs {step['uses']}"
             assert step.get("if") == PUSH_ONLY
             assert step.get("with") == {"fetch-depth": 2}, (
                 "the rule reads the commit and both parents"
             )
 
 
-def test_attest_reads_the_combined_status_of_the_head_commit(attest_job):
+def test_gate_reads_the_combined_status_of_the_head_commit(gate_job):
     """The combined status keeps each context's latest state; /statuses lists
     every one ever posted. On pull_request, github.sha is the merge commit,
     which nobody gated: the PR's head is what push.sh attested."""
-    reads = [step for step in steps(attest_job) if ATTEST_CONTEXT in step.get("run", "")]
-    assert len(reads) == 1, "attest needs exactly one step reading gate/local"
+    reads = [step for step in steps(gate_job) if ATTEST_CONTEXT in step.get("run", "")]
+    assert len(reads) == 1, "merge-check needs exactly one step reading gate/local"
     step = reads[0]
     assert step.get("name"), "unnamed, the Actions UI labels it with the script's first line"
     assert step["env"]["HEAD"] == "${{ github.event.pull_request.head.sha || github.sha }}"
@@ -876,11 +878,11 @@ def test_attest_reads_the_combined_status_of_the_head_commit(attest_job):
     assert "per_page=100" in step["run"]
     assert '"success"' in step["run"]
     assert "attested=" in step["run"] and "GITHUB_OUTPUT" in step["run"]
-    assert attest_job["outputs"]["attested"] == f"${{{{ steps.{step['id']}.outputs.attested }}}}"
+    assert gate_job["outputs"]["attested"] == f"${{{{ steps.{step['id']}.outputs.attested }}}}"
 
 
-def test_test_job_waits_on_the_attest_read(ci):
-    assert ci["jobs"]["test"].get("needs") in (ATTEST_JOB, [ATTEST_JOB])
+def test_test_job_waits_on_the_gate(ci):
+    assert ci["jobs"]["test"].get("needs") in (GATE_JOB, [GATE_JOB])
 
 
 @pytest.mark.parametrize("case", HEAVY_TIER_CASES)
@@ -900,11 +902,11 @@ def test_job_conditions_fold_to_one_line(ci):
 
 
 def test_a_failed_status_read_runs_the_suite(ci):
-    """A refused read fails the attest job, which is loud. It must not also
+    """A refused read fails the merge-check job, which is loud. It must not also
     skip the suite: without a status check function in the `if:`, GitHub's
-    implicit success() would skip `test` whenever `attest` failed."""
+    implicit success() would skip `test` whenever `merge-check` failed."""
     context = event("push", attested=False)
-    context["needs.attest.outputs.attested"] = None
+    context["needs.merge-check.outputs.attested"] = None
     assert evaluate_if(ci["jobs"]["test"]["if"], context, upstream_ok=False)
 
 
@@ -923,13 +925,14 @@ def test_migrations_never_skips_on_attestation(ci, case):
 # --- The tested-tree rule (#163, gregoryfoster/skills#537 step 11) -----------
 #
 # A merge commit whose tree a passing pull_request run already tested skips
-# `test` and `migrations` on its push run. init-project-fastapi's template
-# puts the rule in a separate `merge-check` job; here it is a step of
-# `attest`, which already runs on every event, so the rule adds no job. The
+# `test` and `migrations` on its push run. The rule is a step of the one gate
+# job, `merge-check`, which also reads `gate/local` and so runs on every
+# event (#228); init-project-fastapi's template runs it on a push alone. The
 # reader is scripts/ci_tested.sh, copied verbatim from the vendored asset and
-# run with `--gate attest`. It accepts a PR run only if every job but the
-# gate succeeded, so an attested PR (its `test` skipped) never counts, and
-# its merge commit runs in full: the clean-runner run #182 relies on.
+# run with its default gate, `merge-check`. It accepts a PR run only if every
+# job but the gate succeeded, so an attested PR (its `test` skipped) never
+# counts, and its merge commit runs in full: the clean-runner run #182 relies
+# on.
 
 PUSH_ONLY = "github.event_name == 'push'"
 CI_TESTED = REPO_ROOT / "scripts" / "ci_tested.sh"
@@ -949,9 +952,9 @@ TESTED_TREE_CASES = {
 }
 
 
-def rule_step(attest_job: dict) -> dict:
-    found = [s for s in steps(attest_job) if "ci_tested.sh" in s.get("run", "")]
-    assert len(found) == 1, "attest needs exactly one step running scripts/ci_tested.sh"
+def rule_step(gate_job: dict) -> dict:
+    found = [s for s in steps(gate_job) if "ci_tested.sh" in s.get("run", "")]
+    assert len(found) == 1, "merge-check needs exactly one step running scripts/ci_tested.sh"
     return found[0]
 
 
@@ -963,41 +966,41 @@ def test_a_tested_tree_skips_test_and_migrations(ci, job_name, case):
 
 
 @pytest.mark.parametrize("job_name", ["test", "migrations"])
-def test_jobs_behind_the_rule_wait_on_attest(ci, job_name):
-    assert ci["jobs"][job_name].get("needs") in (ATTEST_JOB, [ATTEST_JOB])
+def test_jobs_behind_the_rule_wait_on_the_gate(ci, job_name):
+    assert ci["jobs"][job_name].get("needs") in (GATE_JOB, [GATE_JOB])
 
 
-def test_a_failed_attest_runs_migrations(ci):
-    """attest failing (a refused status read, a broken rule) leaves its
+def test_a_failed_gate_runs_migrations(ci):
+    """merge-check failing (a refused status read, a broken rule) leaves its
     outputs unset. Without `!cancelled()` GitHub's implicit success() would
-    skip migrations whenever attest failed."""
+    skip migrations whenever merge-check failed."""
     context = event("push", attested=False)
-    context["needs.attest.outputs.attested"] = None
+    context["needs.merge-check.outputs.attested"] = None
     assert evaluate_if(ci["jobs"]["migrations"]["if"], context, upstream_ok=False)
 
 
-def test_attest_exports_the_rule_verdict(attest_job):
-    step = rule_step(attest_job)
+def test_gate_exports_the_rule_verdict(gate_job):
+    step = rule_step(gate_job)
     assert step.get("id"), "unnamed outputs cannot be read"
-    assert attest_job["outputs"]["tested"] == f"${{{{ steps.{step['id']}.outputs.tested }}}}"
+    assert gate_job["outputs"]["tested"] == f"${{{{ steps.{step['id']}.outputs.tested }}}}"
 
 
-def test_the_rule_runs_on_a_push_alone(attest_job):
+def test_the_rule_runs_on_a_push_alone(gate_job):
     """Only a push has a merge commit to read. On a PR, a schedule or a
     dispatch `tested` stays unset and everything runs."""
-    assert rule_step(attest_job).get("if") == PUSH_ONLY
+    assert rule_step(gate_job).get("if") == PUSH_ONLY
 
 
-def test_the_rule_runs_after_the_status_read(attest_job):
-    """A refused status read fails attest before the rule writes anything,
+def test_the_rule_runs_after_the_status_read(gate_job):
+    """A refused status read fails merge-check before the rule writes anything,
     so `tested` stays unset and the jobs run: fail open."""
-    names = [s.get("id") for s in steps(attest_job)]
-    assert names.index("read") < names.index(rule_step(attest_job)["id"])
+    names = [s.get("id") for s in steps(gate_job)]
+    assert names.index("read") < names.index(rule_step(gate_job)["id"])
 
 
-def test_the_rule_reads_with_the_job_token_from_env(attest_job):
+def test_the_rule_reads_with_the_job_token_from_env(gate_job):
     """ci_tested.sh sends CI_TESTED_TOKEN from a file, never argv."""
-    step = rule_step(attest_job)
+    step = rule_step(gate_job)
     assert step["env"] == {"CI_TESTED_TOKEN": "${{ github.token }}"}
     assert "github.token" not in step["run"]
 
@@ -1010,7 +1013,7 @@ exit {code}
 
 
 @pytest.mark.parametrize(("code", "tested"), [(0, "true"), (1, "false"), (2, "false")])
-def test_the_rule_step_skips_only_on_a_clean_tested(attest_job, tmp_path, code, tested):
+def test_the_rule_step_skips_only_on_a_clean_tested(gate_job, tmp_path, code, tested):
     """Run the step's own script under GitHub's bash flags against a stub
     ci_tested.sh: exit 0 alone sets `tested=true`; 1 (not tested) and 2 (no
     usable answer) both run in full."""
@@ -1024,7 +1027,7 @@ def test_the_rule_step_skips_only_on_a_clean_tested(attest_job, tmp_path, code, 
         "GITHUB_OUTPUT": str(output),
         "GITHUB_SHA": "f" * 40,
     }
-    script = rule_step(attest_job)["run"]
+    script = rule_step(gate_job)["run"]
     done = subprocess.run(
         ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
         cwd=tmp_path,
@@ -1034,7 +1037,7 @@ def test_the_rule_step_skips_only_on_a_clean_tested(attest_job, tmp_path, code, 
     )
     assert done.returncode == 0, done.stderr
     assert output.read_text().splitlines() == [f"tested={tested}"]
-    assert (tmp_path / "args").read_text().split() == ["--gate", ATTEST_JOB, "f" * 40]
+    assert (tmp_path / "args").read_text().split() == ["f" * 40]
 
 
 def test_test_job_states_the_tree_it_tests(ci):
@@ -1089,8 +1092,195 @@ def test_the_coordinator_reads_the_skip_as_a_gate(ci):
     verify_ci = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(verify_ci)
     gated, readers, _ = verify_ci.gates(ci)
-    assert gated == {"test": {ATTEST_JOB}, "migrations": {ATTEST_JOB}}
+    assert gated == {"test": {GATE_JOB}, "migrations": {GATE_JOB}}
     assert readers == {"test", "migrations"}
+
+
+# --- One gate, as the deploy core reads it (#228) -----------------------------
+#
+# deploying-releases' core (version 2) reads a push run's jobs three ways: the
+# gate `merge-check` passed and every other job skipped is a tested tree, its
+# evidence read again from the PR run; no job skipped is an ordinary pass; any
+# mix is "partly", never a pass. The gate's name is fixed in the core
+# (`GATE_JOB=merge-check`), not a knob. So the attestation read and the rule
+# live in one job of that name: a second gate job would make every push run a
+# mix one way or the other. The core's own jq is run below, taken from the
+# vendored deploy.sh, over the jobs a run of this ci.yml reports.
+
+DEPLOY_CORE = (
+    REPO_ROOT / "skills-vendor/gregoryfoster-skills/skills/deploying-releases/assets/deploy.sh"
+)
+TREE = "c" * 40
+
+
+def core_programs() -> dict[str, str]:
+    """The core's jq programs, verbatim from deploy.sh: its skip classifier,
+    its list of jobs that did not pass, and its PR-run evidence verdict."""
+    if not DEPLOY_CORE.is_file():
+        pytest.skip("skills-vendor/ not checked out")
+    if not shutil.which("jq"):
+        pytest.skip("jq is not installed")
+    text = DEPLOY_CORE.read_text()
+    found = {
+        "skipped": re.search(
+            r"""skipped="\$\(jq -r --arg gate "\$GATE_JOB" '(.*?)' <<<"\$jobs"\)\"""",
+            text,
+            re.S,
+        ),
+        "problems": re.search(r"""problems="\$\(jq -r '(.*?)' <<<"\$jobs"\)\"""", text, re.S),
+        "tree": re.search(r"^TREE_VERDICT='(.*?)'$", text, re.S | re.M),
+    }
+    missing = [k for k, m in found.items() if not m]
+    assert not missing, f"deploy.sh's ci_gate changed shape: {missing} not found"
+    return {k: m[1] for k, m in found.items()}
+
+
+def jq(program: str, data: dict, *args: str) -> str:
+    done = subprocess.run(
+        ["jq", "-r", *args, program],
+        input=json.dumps(data),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.strip()
+
+
+def jobs_of_a_run(ci: dict, context: dict, *, gate_ok: bool = True) -> dict:
+    """The jobs answer GitHub would give for a run of ci.yml in `context`,
+    every job that runs passing: each job's `if:` decides run or skip, and
+    the test job's tree step is named as it would render."""
+    jobs = []
+    for key, job in ci["jobs"].items():
+        if key == GATE_JOB:
+            conclusion = "success" if gate_ok else "failure"
+        else:
+            ran = evaluate_if(job["if"], context, upstream_ok=gate_ok)
+            conclusion = "success" if ran else "skipped"
+        names = [
+            render(str(step["name"]), {"steps.tree.outputs.sha": TREE})
+            for step in steps(job)
+            if step.get("name") and conclusion == "success"
+        ]
+        jobs.append(
+            {
+                "name": job.get("name", key),
+                "status": "completed",
+                "conclusion": conclusion,
+                "steps": [{"name": n} for n in names],
+            }
+        )
+    return {"total_count": len(jobs), "jobs": jobs}
+
+
+def core_reads(answer: dict) -> str:
+    """ci_gate's verdict on a push run: `tested-tree <skips, sorted>` (passes once
+    the evidence reads ok), `pass`, or `refused: …`. Its control flow,
+    restated; its jq, its own."""
+    programs = core_programs()
+    skipped = jq(programs["skipped"], answer, "--arg", "gate", GATE_JOB)
+    problems = jq(programs["problems"], answer)
+    failed = any(j["conclusion"] == "failure" for j in answer["jobs"])
+    if not failed and skipped.startswith("all "):
+        return "tested-tree " + ",".join(sorted(json.loads(skipped.removeprefix("all "))))
+    if skipped == "partly":
+        problems += "; partly skipped"
+    return f"refused: {problems}" if problems else "pass"
+
+
+PUSH_RUNS = {
+    "tested merge commit": (
+        event("push", attested=False, tested="true"),
+        True,
+        "tested-tree migrations,test",
+    ),
+    "untested merge commit": (event("push", attested=False, tested="false"), True, "pass"),
+    "a failed gate": (
+        {**event("push", attested=False), "needs.merge-check.outputs.attested": None},
+        False,
+        "refused: merge-check (failure)",
+    ),
+    # Unreachable while main is PR-only (GitHub makes the merge commit; no
+    # one gates it), and refused if it ever happens: fail closed, never a pass.
+    "an attested push": (
+        event("push", attested=True, tested="false"),
+        True,
+        "refused: test (skipped); partly skipped",
+    ),
+}
+
+
+def test_no_job_is_named_attest(ci):
+    """The core reads the gate by the name `merge-check` alone. A job still
+    named `attest` beside it would read as a job skipped or run, and every
+    push run would be partly skipped (#228)."""
+    assert "attest" not in ci["jobs"]
+    assert all(job.get("name") != "attest" for job in ci["jobs"].values())
+
+
+def test_every_job_reports_under_the_name_its_readers_use(ci):
+    """The jobs API reports `name:`, else the id. The ruleset requires `test`
+    and `migrations`; the core and ci_tested.sh read `merge-check`. The gate
+    carries `name:` as the template's does, so a display-name edit fails here."""
+    names = {key: job.get("name", key) for key, job in ci["jobs"].items()}
+    assert names == {GATE_JOB: GATE_JOB, "test": "test", "migrations": "migrations"}
+    assert ci["jobs"][GATE_JOB].get("name") == GATE_JOB
+
+
+def test_the_rule_runs_with_ci_tested_default_gate(gate_job):
+    """No `--gate`: the job is named as ci_tested.sh's default."""
+    assert f'GATE="{GATE_JOB}"' in CI_TESTED.read_text()
+    assert "--gate" not in rule_step(gate_job)["run"]
+
+
+def test_the_gate_is_named_as_the_deploy_core_reads():
+    if not DEPLOY_CORE.is_file():
+        pytest.skip("skills-vendor/ not checked out")
+    assert re.findall(r"^GATE_JOB=(\S+)$", DEPLOY_CORE.read_text(), re.M) == [GATE_JOB]
+
+
+@pytest.mark.parametrize("case", PUSH_RUNS)
+def test_the_deploy_core_reads_each_push_run(ci, case):
+    """A tested tree reads all-skipped, a full run an ordinary pass, and no
+    push run of this workflow reads as a pass it isn't."""
+    context, gate_ok, verdict = PUSH_RUNS[case]
+    assert core_reads(jobs_of_a_run(ci, context, gate_ok=gate_ok)) == verdict
+
+
+PR_RUNS = {
+    "an unattested PR is the evidence": (event("pull_request", attested=False), "ok"),
+    "an attested PR never is": (
+        event("pull_request", attested=True),
+        "jobs test (skipped)",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", PR_RUNS)
+def test_the_deploy_core_reads_the_pr_run_as_evidence(ci, case):
+    """The core's evidence verdict on the PR run behind a tested-tree push:
+    the gate ran (success, not skipped, since it reads gate/local on every
+    event), the skipped jobs are there, and the tree step names the tree."""
+    context, verdict = PR_RUNS[case]
+    programs = core_programs()
+    answer = jobs_of_a_run(ci, context)
+    args = ["--arg", "gate", GATE_JOB, "--arg", "tree", TREE]
+    args += ["--argjson", "skipped", '["migrations","test"]']
+    assert jq(programs["tree"], answer, *args) == verdict
+
+
+@pytest.mark.parametrize("case", PR_RUNS)
+def test_the_coordinator_reads_the_pr_run_as_the_core_does(ci, case):
+    """verify-ci.sh's own evidence verdict agrees with the core's."""
+    if not VERIFY_CI.is_file():
+        pytest.skip("skills-vendor/ not checked out")
+    spec = importlib.util.spec_from_file_location("_verify_ci", VERIFY_CI)
+    verify_ci = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verify_ci)
+    context, verdict = PR_RUNS[case]
+    jobs = jobs_of_a_run(ci, context)["jobs"]
+    skip = {"gate": GATE_JOB, "skipped": ["migrations", "test"]}
+    assert (verify_ci.tree_verdict(jobs, skip, TREE) or "ok") == verdict
 
 
 # --- Concurrency (#194) -------------------------------------------------------
