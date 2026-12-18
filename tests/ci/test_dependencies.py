@@ -80,16 +80,12 @@ IMPORT_LESS = {
     canonicalize_name(name): reason
     for name, reason in {
         "uvicorn": (
-            "ASGI server, invoked as a command by scripts/dev_server.sh and "
-            "the systemd units in deploy/"
+            "ASGI server, invoked as a command by scripts/serve.sh and "
+            "scripts/dev_server.sh, which the systemd units in deploy/ start"
         ),
         "asyncpg": (
             "SQLAlchemy's async driver, selected by the postgresql+asyncpg:// "
             "URL scheme rather than by import"
-        ),
-        "alembic": (
-            "migration CLI; the only module that imports it is alembic/env.py, "
-            "which alembic itself loads"
         ),
         "httpx": (
             "scripts/rotate_key.py's verification probes, which run against "

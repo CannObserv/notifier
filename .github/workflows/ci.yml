@@ -190,6 +190,10 @@ jobs:
           --health-retries 5
     env:
       TEST_DATABASE_URL: postgresql+asyncpg://notifier:notifier@localhost:5432/notifier_test
+      # The deploy harness (tests/deploy/test_deploy_hooks.py) skips where it
+      # can't run; on this Linux runner a skip is a failure, since its cases
+      # are CI's one check of the deploy core reading these runs (#223).
+      GNUBIN_REQUIRED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

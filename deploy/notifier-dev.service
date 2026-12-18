@@ -13,28 +13,23 @@ After=network.target postgresql.service tailscaled.service
 # Since #43 this unit also waits on tailscaled for its bind address, which
 # scripts/tailnet_bind.sh bounds internally before failing the start.
 #
-# 5 tries x RestartSec=15 = 75s of retries when a start fails fast, ~375s
-# when each also waits out the tailnet. Long enough for any plausible boot
-# race; short enough that a real misconfiguration, which no amount of waiting
-# fixes, still gives up somewhere a human will see it.
-StartLimitIntervalSec=600
-StartLimitBurst=5
+# In [Unit], the only section systemd reads it from, at the cohort's burst of
+# ten (gregoryfoster/skills#644): 10 x RestartSec=15 = 150s of retries when a
+# start fails fast, 10 x (60s + 15s) = 750s when each also waits out the
+# tailnet. Not the cohort's 300s interval, which would count four of the slow
+# ones and never trip; 900s counts all ten.
+StartLimitIntervalSec=900
+StartLimitBurst=10
 
 [Service]
 Type=simple
 User=exedev
-WorkingDirectory=/home/exedev/notifier
 
-# Same runtime dir as the production unit, created here too because start
-# order between the two is not specified — whichever runs first makes it.
-ExecStartPre=+/bin/bash -c 'mkdir -p /run/notifier && chown exedev:exedev /run/notifier'
-
-# Report the commit being served, so a bug filed against :9001 names a SHA
-# instead of "dev". Written to its own file: the two units serve one working
-# tree but restart independently, and sharing /run/notifier/build-id would
-# have them racing to write it.
-ExecStartPre=/bin/bash -c 'echo BUILD_ID=$(git rev-parse --short HEAD) > /run/notifier/build-id-dev'
-EnvironmentFile=-/run/notifier/build-id-dev
+# The dev release (#223): /srv/notifier/dev links into releases/<sha12>, which
+# scripts/deploy.sh switches with live on a plain deploy, or alone with
+# `--target dev`. A branch is still served by hand from a worktree
+# (scripts/dev_server.sh, with this unit stopped), never by this unit.
+WorkingDirectory=/srv/notifier/dev
 
 # Deliberately NO NOTIFIER_ALLOW_PROD_DB here. The production opt-in belongs
 # to notifier.service alone. Watcher's non-production processes point at this
@@ -43,25 +38,29 @@ EnvironmentFile=-/run/notifier/build-id-dev
 # tests/deploy/test_dev_systemd_unit.py asserts this stays absent.
 Environment=NOTIFIER_DEV_RELOAD=0
 
-# No EnvironmentFile= line for the secret files: the script loads
-# /etc/notifier/.env and the repo .env itself, then overrides DATABASE_URL
-# with DEV_DATABASE_URL. Loading them here too would just re-import the
-# production DATABASE_URL one layer earlier for no gain. The build-id file
-# above is the exception and holds nothing but BUILD_ID.
-#
+# DEV_DATABASE_URL, the one name a release has no repo .env for (#223). The
+# script loads /etc/notifier/.env itself, as a hand-run server does, then
+# overrides DATABASE_URL with DEV_DATABASE_URL: loading that file here too
+# would just re-import the production DATABASE_URL one layer earlier. Required:
+# a missing file fails the start, naming it.
+EnvironmentFile=/etc/notifier/dev.env
+
 # ExecStart is the guarded script, never a hand-rolled uvicorn line. The
 # script unsets the production opt-in, swaps in DEV_DATABASE_URL, delegates
 # the URL check to src.core.db_safety, and refuses an unmigrated database.
 # A second uvicorn spelling here would be a second code path that can drift
-# out from under all four checks (issues #22, #23, #24).
-ExecStart=/home/exedev/notifier/scripts/dev_server.sh
+# out from under all four checks (issues #22, #23, #24). Started by the path
+# WorkingDirectory= resolved to, never through the dev link (#649), so the
+# script execs its own release's venv.
+ExecStart=/bin/sh -c 'exec "$$(pwd -P)/scripts/dev_server.sh"'
+SyslogIdentifier=%N
 
-# Same pair as notifier.service, same reason (#143): a deliberate stop's exit
-# 143 is success, and every other exit restarts. The bound above counts every
-# start, tailnet wait included: 5 x (60s + 15s) = 375s, inside 600s.
-SuccessExitStatus=143
+# As notifier.service (#143, #223): every exit systemd did not ask for
+# restarts, and uvicorn dies of a SIGTERM itself, with no uv to report 143.
+# Every start counts against the bound above, tailnet wait included.
 Restart=always
 RestartSec=15
+TimeoutStopSec=30
 
 [Install]
 WantedBy=multi-user.target

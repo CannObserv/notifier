@@ -85,6 +85,49 @@ filterwarnings = [
     "error::starlette.exceptions.StarletteDeprecationWarning",
 ]
 
+# The drift check (#223, deploying-releases' references/drift.md): scripts/
+# deploy_drift.py, run hourly from the live release by notifier-drift.timer,
+# asks GitHub whether live lags main in code that runs, and whether the host's
+# units and host configs match the live release. No `monitor` until co-status
+# has one (#223 step 9): until then it journals and sends nothing.
+# runtime_paths is what a release runs: the app, its migrations, the launch
+# scripts and what they read (load_env.sh lifts pre-ship.sh's parser), the
+# credential scripts run from the live release, and the units. pyproject.toml
+# and uv.lock always count. tests/deploy/test_deploy_drift.py fails a unit that
+# runs a path missing here. host_configs is scripts/deploy_hooks.sh's
+# HOST_CONFIGS, which that test holds equal.
+[tool.deploying-releases.drift]
+repo = "CannObserv/notifier"
+runtime_paths = [
+    "src/*",
+    "alembic/*",
+    "alembic.ini",
+    "scripts/serve.sh",
+    "scripts/dev_server.sh",
+    "scripts/tailnet_bind.sh",
+    "scripts/load_env.sh",
+    "scripts/pre-ship.sh",
+    "scripts/deploy_drift.py",
+    "scripts/rotate_key.py",
+    "scripts/seed_tenant.py",
+    "scripts/delete_tenant.py",
+    "scripts/copy_channels.py",
+    "scripts/seed_dev_channels.py",
+    "deploy/notifier*",
+]
+workflow = "ci.yml"
+units_dir = "deploy"
+host_configs = [
+    "99-notifier-memory.conf=/etc/sysctl.d/99-notifier-memory.conf",
+    "earlyoom.default=/etc/default/earlyoom",
+    "system.slice.d/10-memory-protection.conf=/etc/systemd/system/system.slice.d/10-memory-protection.conf",
+    "system-postgresql.slice.d/10-memory-protection.conf=/etc/systemd/system/system-postgresql.slice.d/10-memory-protection.conf",
+    "postgresql@16-main.service.d/10-memory.conf=/etc/systemd/system/postgresql@16-main.service.d/10-memory.conf",
+    "needrestart.conf.d/notifier.conf=/etc/needrestart/conf.d/notifier.conf",
+    "apt-preferences.d/tailscale.pref=/etc/apt/preferences.d/tailscale.pref",
+    "system.conf.d/zz-cannobserv-log-target.conf=/etc/systemd/system.conf.d/zz-cannobserv-log-target.conf",
+]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"
