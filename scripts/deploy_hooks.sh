@@ -7,7 +7,7 @@
 # (verify's: "no check for this unit"). The contract, each hook's arguments
 # and exit codes, and every pilot's hooks filled in: deploying-releases'
 # references/hook-contract.md. Why each value is what it is:
-# docs/plans/2026-12-18-releases.md (#223).
+# docs/plans/2026-12-18-releases-design.md (#223).
 #
 # A hook runs in a subshell with errexit on, from the checkout (build hooks:
 # the release). Return non-zero to refuse (before the switch) or fail (after

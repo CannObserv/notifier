@@ -6,7 +6,7 @@ here: it builds a throwaway origin, checkout, deploy root and host from this
 repo's own tree, with stubs for systemd, sudo, uv and GitHub, and runs
 ``scripts/deploy.sh`` there with these hooks.
 
-notifier's hooks (#223, docs/plans/2026-12-18-releases.md):
+notifier's hooks (#223, docs/plans/2026-12-18-releases-design.md):
 
 - ``post_build_check``: one Alembic head, or nothing is switched;
 - ``migrate``: per target, from the release, with that target's DSN and only

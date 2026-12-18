@@ -13,7 +13,7 @@ PostgreSQL 16 cluster and nothing else. Consumers reach it over the
 > installed units are still the checkout-era copies. **Don't `sudo cp` the
 > units below by hand before then:** they would find no release, and both
 > endpoints would go down. The cutover installs them, after the one-time
-> steps its design note names ([docs/plans/2026-12-18-releases.md](plans/2026-12-18-releases.md)),
+> steps its design note names ([docs/plans/2026-12-18-releases-design.md](plans/2026-12-18-releases-design.md)),
 > and rewrites this section.
 
 ```bash
