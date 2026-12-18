@@ -103,10 +103,15 @@ target-version = "py312"
 # pre-commit hook, and again in CI via tests/ci/test_ruff_exclude.py (#45, #124, #126).
 # docs/plans/ are dated snapshots of what was proposed, not maintained
 # source; reformatting their code samples rewrites the record.
+#
+# The deploying-releases copies (#223) are installed, never edited: each holds
+# a sha256 marker its test checks, so a --fix or format pass would break it.
 extend-exclude = [
     "skills-vendor/",
     "alembic/versions/",
     "docs/plans/",
+    "scripts/deploy_drift.py",
+    "tests/deploy/deploy_harness.py",
 ]
 
 [tool.ruff.lint]
