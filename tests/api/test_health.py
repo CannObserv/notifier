@@ -3,22 +3,17 @@
 Two things the probes must get right, and one of them is why the other
 exists.
 
-**Which deployment answered** (#58). ``build`` cannot say: the two units
-serve one working tree, so the commit agrees on both ports and always will.
+**Which deployment answered** (#58). ``build`` cannot say: a deploy moves
+both units to one build, so the commit agrees on both ports nearly always.
 ``database`` and ``environment`` can, and the assertion that matters is that
 the two probes *agree* — ``/health`` classifies the configured URL, ``/ready``
 the live connection, so a match is what says those have not diverged.
 Asserting only that ``environment`` holds one of its two legal values passes
 for either and cannot fail on the bug the feature exists to prevent.
 
-**The build stamp.** Both systemd units write it with
-
-    echo BUILD_ID=$(git rev-parse --short HEAD) > /run/notifier/build-id…
-
-and `echo` exits 0 even when the command substitution comes back empty — a
-failing `git` is not a failing ExecStartPre. So the app must treat an empty
-BUILD_ID exactly like a missing one; `os.environ.get(name, default)` does not,
-because the default fires only on absence.
+**The build stamp** is ``REVISION`` on a release, read by
+``src.core.revision`` (#223), whose own tests hold its fallbacks. Here only
+that ``/health`` reports what that module reads.
 """
 
 import os
@@ -33,25 +28,15 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 
 from src.api.deps import get_db_session
 from src.api.main import app
+from src.api.routes import health as health_routes
 from src.api.routes.health import _resolve_build_id, _resolve_database
 from src.core.db_safety import database_name
 
 
-def test_uses_the_stamp_when_one_is_written(monkeypatch):
-    monkeypatch.setenv("BUILD_ID", "6c760bf")
-    assert _resolve_build_id() == "6c760bf"
-
-
-@pytest.mark.parametrize("value", ["", "   "], ids=["empty", "whitespace"])
-def test_falls_back_when_the_stamp_is_blank(monkeypatch, value):
-    """A blank stamp reads as a broken health endpoint, not a missing build."""
-    monkeypatch.setenv("BUILD_ID", value)
-    assert _resolve_build_id() == "dev"
-
-
-def test_falls_back_when_unset(monkeypatch):
-    monkeypatch.delenv("BUILD_ID", raising=False)
-    assert _resolve_build_id() == "dev"
+def test_reports_the_build_the_revision_module_reads(monkeypatch):
+    """One reading: the deploy's REVISION_PROBE and /health call the same function."""
+    monkeypatch.setattr(health_routes.revision, "build_id", lambda: "0123456789ab")
+    assert _resolve_build_id() == "0123456789ab"
 
 
 def test_names_the_database_and_classifies_it(monkeypatch):

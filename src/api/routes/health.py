@@ -11,22 +11,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import get_db_session
 from src.api.schemas.health import HealthResponse, NotReadyResponse, ReadyResponse
+from src.core import revision
 from src.core.db_safety import database_name, environment_label
 
 router = APIRouter(tags=["health"])
 
 
 def _resolve_build_id() -> str:
-    """The commit this process is serving, or ``"dev"`` when unstamped.
+    """The build this process serves: the release's ``REVISION``, or ``"dev"``.
 
-    Blank counts as unstamped. Both systemd units write the stamp with
-    ``echo BUILD_ID=$(git rev-parse --short HEAD)``, and ``echo`` exits 0 even
-    when the substitution comes back empty — so a failing ``git`` produces a
-    successful ExecStartPre and a ``BUILD_ID=`` line. ``os.environ.get`` with a
-    default would hand that straight through, and ``{"build": ""}`` reads as a
-    broken health endpoint rather than a missing build stamp.
+    One reading, :func:`src.core.revision.build_id`, which the deploy also
+    reads back from every release it builds, so what this reports and what
+    the deploy verifies cannot drift apart (#223).
     """
-    return os.environ.get("BUILD_ID", "").strip() or "dev"
+    return revision.build_id()
 
 
 def _resolve_database() -> tuple[str, str]:
