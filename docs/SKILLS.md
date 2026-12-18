@@ -31,7 +31,8 @@ A second `SessionStart` entry runs `bash .skills/doctor.sh` on every session and
 `.skills/doctor.sh` (a real file, not a symlink — it diagnoses broken vendor symlinks) is installed and re-synced by the refresh hook's `install-doctor.sh` step, and re-syncs itself on every run. Check the symlink chain by hand with `bash .skills/doctor.sh`.
 
 `.skills/` also holds committed configuration the skills read: the `curating-context` budgets and
-telemetry, `import-targets` for the ship gate's import check (#162), and **both halves** of
+telemetry, `import-targets` for the ship gate's import check (#162), `deploy_command`
+(`scripts/deploy.sh`, shipping-work's post-merge deploy, #223), and **both halves** of
 `doc-check.sh`'s Step 1.5 gate, each replacing its built-in defaults wholesale rather than
 extending them — a default upstream adds later has to be added here by hand.
 
@@ -193,6 +194,7 @@ say them, and a skill defers to AGENTS.md.
 | `brainstorming` | obra-superpowers symlink | An override until #133. Its preferences — trigger scope, `docs/plans/` spec path, `writing-plans` optional and gregoryfoster-skills', worktrees for multi-step work — live in AGENTS.md; see [§ Skill preferences](#skill-preferences) |
 | `coordinating-epics` | gregoryfoster-skills symlink | Triggers: `coordinate the epic`, `burn down`, `check-in`, `I finished #N`, `next issue`. Serial, operator-paced; the coordinator thread writes no code — parallel agent teams go to `orchestrating-issue-backlog`. Needs an authenticated `gh` and python3 ≥3.9 |
 | `curating-context` | gregoryfoster-skills symlink | Triggers: `curate context`, `context budget`, `trim AGENTS.md`. Tracks the vendored pointer; the wave-A hold at v1.2 was lifted 2026-08-14 (#20) |
+| `deploying-releases` | gregoryfoster-skills symlink | Triggers: `deploy from releases`, `install the deploy core`, `deploy hooks`. Installed copies, never edited: `scripts/deploy.sh` (the core), `scripts/deploy_drift.py`, `tests/deploy/deploy_harness.py`, each held to its sha256 marker; this repo's half is `scripts/deploy_hooks.sh` (#223, [design note](plans/2026-12-18-releases-design.md)). A gap goes upstream with the owner's approval |
 | `dispatching-parallel-agents` | obra-superpowers symlink | |
 | `enforcing-architecture` | gregoryfoster-skills symlink | Triggers: `add a fitness function`, `enforce this contract`, `lock this rule`. `reviewing-architecture` delegates here on a `fix + fitness` / `fitness` directive |
 | `init-socraticode` | gregoryfoster-skills symlink | Installs/audits SocratiCode: preflight, policy, the prefetch + once-per-day health hooks, context-artifact manifest, index. Vendors the health hook this repo wires (#21) |

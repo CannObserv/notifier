@@ -12,7 +12,14 @@
 # reimplements it, so the two cannot diverge.
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# The tree this script sits in, by its physical path (#223): from the unit, a
+# release under /srv/notifier/dev; by hand, a checkout or worktree. Every
+# tool below is that tree's own venv, never `uv run`, and never through the
+# dev link, which a deploy may switch under a running process
+# (gregoryfoster/skills#649).
+ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VENV="$ROOT/.venv/bin"
+cd "$ROOT"
 
 if [[ "${NOTIFIER_DEV_SERVER_SKIP_ENV_FILES:-}" != "1" ]]; then
   # Resolved from this script's own location, not the cwd — so it does not
@@ -29,7 +36,8 @@ if [[ -z "${DEV_DATABASE_URL:-}" ]]; then
 dev_server: DEV_DATABASE_URL is not set.
 
 The dev server must not share the production database. Create a dev database
-and point DEV_DATABASE_URL at it in the repo .env (git-ignored):
+and point DEV_DATABASE_URL at it: notifier-dev.service reads it from
+/etc/notifier/dev.env, a hand-run server from the repo .env (git-ignored):
 
   createdb notifier_dev
   echo 'DEV_DATABASE_URL=postgresql+asyncpg://USER@localhost/notifier_dev' >> .env
@@ -61,40 +69,40 @@ fi
 
 export DATABASE_URL="$DEV_DATABASE_URL"
 
-# Every `uv run` below gets a named environment, never this shell's (#158).
+# Every venv call below gets a named environment, never this shell's (#158).
 # The loader exports every name in both env files — the GH_TOKEN* set,
 # ANTHROPIC_API_KEY, EXE_API_TOKEN, DEV_TENANT_API_KEY — and a by-hand run
 # inherits whatever its shell already sourced. An allowlist covers both
 # sources; a denylist would leak the next token added to the repo .env.
 #
 # The script's own knobs (DEV_DATABASE_URL, NOTIFIER_DEV_RELOAD,
-# NOTIFIER_BIND_HOST, ...) are read above and below, never by uv's child, so
+# NOTIFIER_BIND_HOST, ...) are read above and below, never by the child, so
 # they stay here. What the child reads: DATABASE_URL (engine, alembic),
-# NOTIFIER_SECRET_KEY (crypto), BUILD_ID (/health), NOTIFIER_APP_URL
-# (dispatcher), NOTIFIER_AUDIT_SOCKET (main.py's audit logging). The rest is
-# uv's and the interpreter's. uv's knobs are named, never UV_*: uv also reads
-# UV_PUBLISH_TOKEN and UV_INDEX_<NAME>_PASSWORD. A host that needs one more
-# (a proxy, a CA bundle) adds it to this list.
-clean_env=()
+# NOTIFIER_SECRET_KEY (crypto), BUILD_ID (/health, until #223's cleanup: a
+# release reads REVISION), NOTIFIER_APP_URL (dispatcher), NOTIFIER_AUDIT_SOCKET
+# (main.py's audit logging). The rest is the interpreter's. No uv runs since
+# #223, so no UV_* name is passed. A host that needs one more (a proxy, a CA
+# bundle) adds it to this list.
+clean_env=(PYTHONDONTWRITEBYTECODE=1)
 for name in PATH HOME USER LOGNAME LANG LC_ALL LC_CTYPE TZ \
   XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME \
-  UV_CACHE_DIR UV_PYTHON_INSTALL_DIR UV_PROJECT_ENVIRONMENT \
   DATABASE_URL NOTIFIER_SECRET_KEY BUILD_ID NOTIFIER_APP_URL NOTIFIER_AUDIT_SOCKET; do
   if [[ -n "${!name+set}" ]]; then
     clean_env+=("$name=${!name}")
   fi
 done
 # One spelling for all three calls, the exec included, which a function cannot be.
-uv_clean=(env -i "${clean_env[@]}" uv run)
+# PYTHONDONTWRITEBYTECODE: a release is read-only, and compiled at build.
+venv_clean=(env -i "${clean_env[@]}")
 
-"${uv_clean[@]}" python -m src.core.db_safety
+"${venv_clean[@]}" "$VENV/python" -m src.core.db_safety
 
 # An unmigrated dev database starts cleanly and then 500s on every
 # authenticated request with "relation ... does not exist" (issue #23), so
 # check migration state here where the message can say what to do about it.
 # `alembic current` prints the revision on stdout: non-zero means the database
 # is unreachable, empty stdout means reachable but never migrated.
-if ! revision="$("${uv_clean[@]}" alembic current 2>/dev/null)"; then
+if ! revision="$("${venv_clean[@]}" "$VENV/alembic" current 2>/dev/null)"; then
   echo "dev_server: cannot read migration state — is the dev database reachable?" >&2
   exit 1
 fi
@@ -120,9 +128,9 @@ fi
 # Same tailnet-only bind as production (#43 D3): the dev endpoint carries real
 # consumer traffic from watcher's non-production processes, so it has no more
 # business on 0.0.0.0 than :9000 does.
-HOST="$("$(dirname "${BASH_SOURCE[0]}")/tailnet_bind.sh")"
+HOST="$("$ROOT/scripts/tailnet_bind.sh")"
 
-exec "${uv_clean[@]}" uvicorn src.api.main:app \
+exec "${venv_clean[@]}" "$VENV/uvicorn" src.api.main:app \
   --host "$HOST" \
   --port 9001 \
   "${reload_args[@]}" \

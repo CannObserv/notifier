@@ -193,6 +193,17 @@ def test_test_job_passes_that_database_as_test_database_url(ci):
     assert service_env(job)["POSTGRES_DB"] in job["env"]["TEST_DATABASE_URL"]
 
 
+def test_test_job_requires_the_deploy_harness_to_run(ci):
+    """tests/deploy/deploy_harness.py skips off Linux, loudly; here that is a failure (#223).
+
+    Its cases are CI's only check of the deploy core reading this repo's hooks
+    and runs: CI checks out no submodule, so the core's own suite never runs
+    here. A runner that lost jq or flock would otherwise turn them into skips
+    under a green run.
+    """
+    assert ci["jobs"]["test"]["env"].get("GNUBIN_REQUIRED") == "1"
+
+
 def test_test_job_actually_runs_the_suite(ci):
     """The absence checks below say what the step must not carry. This one
     says the step exists at all.

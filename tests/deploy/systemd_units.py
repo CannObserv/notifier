@@ -27,22 +27,27 @@ def directives(unit: Path) -> str:
     )
 
 
-def values(unit: Path, key: str) -> list[str]:
-    """Every value ``key`` is set to, in file order.
+def values(unit: Path, key: str, section: str | None = None) -> list[str]:
+    """Every value ``key`` is set to, in file order, under ``[section]`` if given.
 
     A list rather than the last value: systemd keeps the last assignment of a
     single-valued setting, so a stray second ``Restart=`` further down would
-    silently win. Asserting the whole list catches it.
+    silently win. Asserting the whole list catches it. The section matters
+    for the start limit, which systemd reads in ``[Unit]`` alone (#644).
     """
-    found = []
+    found, current = [], None
     for line in directives(unit).splitlines():
+        header = re.fullmatch(r"\[(.+)\]", line.strip())
+        if header:
+            current = header.group(1)
+            continue
         name, _, value = line.partition("=")
-        if name.strip() == key:
+        if name.strip() == key and section in (None, current):
             found.append(value.strip())
     return found
 
 
-def seconds(unit: Path, key: str) -> int:
+def seconds(unit: Path, key: str, section: str | None = None) -> int:
     """Read a systemd time-valued setting as whole seconds.
 
     Accepts a bare integer or an explicit ``s`` suffix, both of which systemd
@@ -50,8 +55,8 @@ def seconds(unit: Path, key: str) -> int:
     naming the parser rather than raising ValueError from int(), so the
     failure points at this helper instead of looking like a broken test.
     """
-    found = values(unit, key)
-    assert found, f"{key} not set in {unit.name}"
+    found = values(unit, key, section)
+    assert found, f"{key} not set in {unit.name}{f' [{section}]' if section else ''}"
     raw = found[-1].removesuffix("s")
     assert raw.isdigit(), (
         f"{key}={found[-1]} in {unit.name} is a systemd time span this "

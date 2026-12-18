@@ -7,33 +7,35 @@ After=network.target postgresql.service tailscaled.service
 # does not wait for the address — scripts/tailnet_bind.sh does that, and gives
 # up non-zero rather than falling back to a bind reachable from elsewhere.
 #
-# Which means every failed start now costs the full tailnet wait *before*
-# RestartSec begins. systemd's default StartLimitIntervalSec is 10s, far too
-# short to ever count restarts that far apart, so without an explicit bound a
-# genuinely broken configuration would retry forever — the same silently-dead
-# endpoint notifier-dev.service bounds itself against, arriving by a different
-# route. 5 tries x (60s wait + 5s) = ~325s of retries inside a 900s window:
-# long enough to ride out tailscaled and Postgres at boot, short enough that a
-# real misconfiguration gives up somewhere a human will see it.
+# So a failed start can cost the full tailnet wait (60s) before RestartSec
+# begins. The cap is in [Unit], the only section systemd reads it from
+# (gregoryfoster/skills#644): ten starts, the cohort's burst. Its interval is
+# not the cohort's 300s: ten slow failures take 10 x (60s + 5s) = 650s, and a
+# 300s window would count fewer than five of them, so a broken configuration
+# that fails slowly would retry forever. 900s counts all ten. A fast loop (a
+# bad import, a missing env file) parks after 10 x 5s = 50s, somewhere a human
+# will see it. tests/deploy/test_systemd_unit.py holds the arithmetic.
 StartLimitIntervalSec=900
-StartLimitBurst=5
+StartLimitBurst=10
 
 [Service]
 Type=simple
 User=exedev
-WorkingDirectory=/home/exedev/notifier
 
-# Create runtime dir (runs as root before User= takes effect with + prefix)
-ExecStartPre=+/bin/bash -c 'mkdir -p /run/notifier && chown exedev:exedev /run/notifier'
-
-# Write current git SHA to a runtime env file before starting
-ExecStartPre=/bin/bash -c 'echo BUILD_ID=$(git rev-parse --short HEAD) > /run/notifier/build-id'
+# The live release (#223): /srv/notifier/live links into releases/<sha12>, a
+# root-owned, read-only `git archive` of one CI-green commit with its own
+# venv, built and switched by scripts/deploy.sh. Nothing done in a checkout
+# reaches this unit until a deploy puts it here. /health's build is that
+# release's REVISION, read by src/core/revision.py: no stamp at start.
+WorkingDirectory=/srv/notifier/live
 
 # The production database opt-in for src/core/db_safety.py. This MUST stay in
 # the unit and never move into an EnvironmentFile below — scripts/load_env.sh
 # loads that file into every shell, which would re-open the hole for exactly
 # the hand-run servers the guard targets (issue #22).
 Environment=NOTIFIER_ALLOW_PROD_DB=1
+# The release was compiled at build and is read-only.
+Environment=PYTHONDONTWRITEBYTECODE=1
 
 # Memory reservation (#74). This host is 3.8 GiB with no swap and runs the live
 # service, the dev endpoint, PostgreSQL and interactive agent sessions on one
@@ -57,29 +59,34 @@ MemoryLow=192M
 # here into a wedged host with no kill and no report.
 OOMScoreAdjust=-500
 
-# Load BUILD_ID, then system secrets. Never the repo .env (#154): it is the
-# developer's file — PATs and an API key this process has no use for — and a
-# dev-only value in it would silently override production config.
-EnvironmentFile=-/run/notifier/build-id
+# System secrets alone. Never the repo .env (#154): it is the developer's file
+# — PATs and an API key this process has no use for — and a dev-only value in
+# it would silently override production config.
 EnvironmentFile=/etc/notifier/.env
 
 # Never a uvicorn line here. Besides the one-spelling rule notifier-dev.service
 # has held since #24, systemd reads every EnvironmentFile= *before* ExecStartPre
 # runs — so no ExecStartPre can resolve this host's tailnet address into the
 # environment ExecStart would see. Resolving and binding must share a process.
-ExecStart=/home/exedev/notifier/scripts/serve.sh
+#
+# Started by the path WorkingDirectory= resolved to, releases/<sha12>, never
+# through the live link (gregoryfoster/skills#649): serve.sh then execs that
+# release's own uvicorn, so a process still draining after a deploy switches
+# the link keeps importing its own release. systemd hands the shell $$ as $.
+ExecStart=/bin/sh -c 'exec "$$(pwd -P)/scripts/serve.sh"'
+# Through sh, systemd would name every journal line "sh".
+SyslogIdentifier=%N
 
-# `uv run` exits 143 after a SIGTERM: uvicorn shuts down, re-raises the signal
-# it caught, and uv reports the child's death as 128+15 rather than dying of
-# it. Without SuccessExitStatus every `systemctl restart` logs `Failed with
-# result 'exit-code'`, burying a real failure (#143). With it alone, under
-# on-failure, a SIGTERM systemd did not send — earlyoom's first action — would
-# leave the alert path down. So: any exit systemd did not ask for restarts,
-# whatever its status. Every start counts against StartLimitBurst above, which
-# is still sized to trip on the slowest such loop.
-SuccessExitStatus=143
+# Any exit systemd did not ask for restarts, whatever its status: a SIGTERM
+# systemd did not send (earlyoom's first action) must not leave the alert path
+# down (#143). No SuccessExitStatus=143 since #223: that was uv's report of a
+# SIGTERM'd uvicorn, and uvicorn exec'd from the venv dies of the signal
+# itself, which systemd counts clean when it sent it. Every start counts
+# against StartLimitBurst above.
 Restart=always
 RestartSec=5
+# The drain a deploy's restart waits for: uvicorn finishes in-flight requests.
+TimeoutStopSec=30
 
 [Install]
 WantedBy=multi-user.target
