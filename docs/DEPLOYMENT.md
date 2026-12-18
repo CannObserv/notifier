@@ -7,6 +7,15 @@ PostgreSQL 16 cluster and nothing else. Consumers reach it over the
 
 ## First-time setup
 
+> **Moving to releases (#223).** `deploy/notifier*.service` now run
+> `/srv/notifier/live` and `/srv/notifier/dev`, which `scripts/deploy.sh`
+> builds; until the cutover in #223 none exists on this host, and the
+> installed units are still the checkout-era copies. **Don't `sudo cp` the
+> units below by hand before then:** they would find no release, and both
+> endpoints would go down. The cutover installs them, after the one-time
+> steps its design note names ([docs/plans/2026-12-18-releases.md](plans/2026-12-18-releases.md)),
+> and rewrites this section.
+
 ```bash
 # The exeuntu image already ships Python 3.12, uv, git — and, as of 2026-08,
 # Tailscale itself (inactive). Join the tailnet first: both units bind this
@@ -136,11 +145,11 @@ Three properties are load-bearing, each with a drift test in
   error on `main`, so no `Restart=` policy fires and the endpoint dies
   silently while systemd reports it active.
 
-`StartLimitBurst=5` at `RestartSec=15` bounds the restart loop: an
-unreachable, unconfigured, or unmigrated `notifier_dev` makes the script exit
-non-zero on purpose, and without the bound that is a retry in the journal
-forever. 75 seconds of retries is long enough to ride out a slow Postgres at
-boot — `After=` orders startup but does not wait for the cluster to accept
+`StartLimitBurst=10` at `RestartSec=15`, in `[Unit]` (#223,
+gregoryfoster/skills#644), bounds the restart loop: an unreachable,
+unconfigured, or unmigrated `notifier_dev` makes the script exit non-zero on
+purpose, and without the bound that is a retry in the journal forever. 150
+seconds of retries is long enough to ride out a slow Postgres at boot — `After=` orders startup but does not wait for the cluster to accept
 connections — and short enough that a real misconfiguration gives up somewhere
 a human will see it. A unit that trips the limit stays failed:
 
@@ -148,9 +157,10 @@ a human will see it. A unit that trips the limit stays failed:
 sudo systemctl reset-failed notifier-dev && sudo systemctl start notifier-dev
 ```
 
-The unit also writes `/run/notifier/build-id-dev`, its own file rather than
-the production unit's `build-id`, so `:9001/health` names the commit it is
-serving without the two units racing to write one path.
+`:9001/health` names the build it serves: the dev release's `REVISION`,
+read by `src/core/revision.py` (#223). Until the cutover, the installed
+checkout-era unit still stamps `/run/notifier/build-id-dev` from git, which
+that module reads when there is no `REVISION`.
 
 To run a branch by hand, stop the unit first — it holds the port:
 
@@ -174,11 +184,11 @@ Currently defined:
 - `DATABASE_URL` — PostgreSQL connection string (in `/etc/notifier/.env`)
 - `GH_TOKEN` — GitHub personal access token (in `.env`)
 - `TEST_DATABASE_URL` — PostgreSQL connection string for the test database `notifier_test` (in `.env`); `tests/conftest.py` pins `DATABASE_URL` to it for the whole session
-- `DEV_DATABASE_URL` — PostgreSQL connection string for the dev database `notifier_dev` (in `.env`); `scripts/dev_server.sh` requires it, so `notifier-dev.service` does too
+- `DEV_DATABASE_URL` — PostgreSQL connection string for the dev database `notifier_dev` (in `.env` for a hand-run server; in `/etc/notifier/dev.env`, that one name alone, for `notifier-dev.service` and the deploy's dev migration once #223 cuts over, since a release has no repo `.env`); `scripts/dev_server.sh` requires it
 - `NOTIFIER_DEV_RELOAD` — `0` disables uvicorn's reloader in `scripts/dev_server.sh`; set in `deploy/notifier-dev.service` only, defaults to on for a hand-run server
 - `DEV_TENANT_API_KEY` — API key for the `dev` tenant in `notifier_dev` (in `.env`); marked `development`. Production answers it **401**, since `notifier` holds no such row — the dev-key 403 is for a `development` key stored in production (#138)
 - `NOTIFIER_ALLOW_PROD_DB` — the production opt-in, and the one variable that must never reach an env file. Rule and reasoning: [Production database opt-in](#production-database-opt-in) above
-- `BUILD_ID` — (optional) git SHA reported by `/health`; blank or unset both fall back to `"dev"`. Each systemd unit stamps its own file (`/run/notifier/build-id`, `/run/notifier/build-id-dev`) from `git rev-parse` at start
+- `BUILD_ID` — (optional, until #223's cleanup) the checkout-era git stamp, which `/health` reports only when the tree has no `REVISION`; blank or unset both fall back to `"dev"`. The checkout-era units stamp `/run/notifier/build-id` and `build-id-dev` from `git rev-parse` at start; the release units (#223) stamp nothing, since a release carries its own `REVISION`
 - `NOTIFIER_APP_URL` — (optional) branding URL embedded in delivered notifications. Unset means **no link**, which is the default: six Apprise plugins render it as a clickable link, and Apprise's own fallback is the Apprise GitHub repo. Set it only to an address that actually resolves. **Read once at import**, so a change needs a service restart before it takes effect
 - `NOTIFIER_SECRET_KEY` — Fernet key for encrypting Apprise URLs at rest (in `/etc/notifier/.env`); `scripts/dev_server.sh` refuses to start without it, because a server that lacks it still answers `/ready` and fails only at the first dispatch; generate with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
 - `NOTIFIER_BIND_HOST` — **tests and diagnosis only.** Overrides the tailnet
@@ -198,8 +208,11 @@ Reserved, not set:
 ## Routine ops
 
 ```bash
-# After a PR merges (#207): pull the tree both units run, restart both
+# After a PR merges (#207): pull the tree both units run, sync its venv,
+# restart both. Since #223 the launch scripts exec .venv/bin/uvicorn and never
+# `uv run`, so nothing syncs at start: a dependency change needs the sync.
 git -C /home/exedev/notifier pull --ff-only
+(cd /home/exedev/notifier && uv sync --locked)
 sudo systemctl restart notifier notifier-dev
 
 # Apply pending migrations then restart. alembic/env.py reads DATABASE_URL
@@ -219,11 +232,13 @@ sudo journalctl -u notifier-dev -f
 journalctl -t notifier-keys
 ```
 
-After editing a unit in `deploy/`, `sudo cp` it to `/etc/systemd/system/` and
-`systemctl daemon-reload` first — the units are installed copies.
+Until #223's cutover, **don't** install the units in `deploy/` by hand: they
+run releases that don't exist yet (see the note under First-time setup).
+After it, `scripts/deploy.sh` installs every `notifier*` unit that differs.
 
-A clean restart logs no exit status: `uv run` exits 143 on the SIGTERM and
-both units count that as success (#143). **Any `Main process exited` or
+A clean restart logs no exit status: uvicorn, exec'd from the venv since
+#223, dies of the SIGTERM systemd sent, which systemd counts as success (#143;
+before, `uv run` reported it as exit 143, which the units listed as success). **Any `Main process exited` or
 `Failed with result` line is real.** Under `Restart=always` an exit systemd did
 not ask for (earlyoom, a crash) logs `Scheduled restart job` and bumps
 `NRestarts`, until a sixth start inside `StartLimitIntervalSec` is refused and

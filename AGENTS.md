@@ -126,10 +126,10 @@ Other tailnet nodes reach `http://notifier:9000` / `:9001`. **On this VM both
 
 | Situation | Action |
 |---|---|
-| PR merged | `git pull --ff-only` in the primary checkout, then `sudo systemctl restart notifier notifier-dev` — always both: one tree serves them, so dev otherwise answers from stale code |
+| PR merged | `git pull --ff-only` and `uv sync --locked` in the primary checkout, then `sudo systemctl restart notifier notifier-dev` — always both: one tree serves them. No start syncs since #223 |
 | Testing a worktree/branch | `sudo systemctl stop notifier-dev`, then `./scripts/dev_server.sh` |
 | Debugging live / dev | `sudo journalctl -u notifier -f` · `-u notifier-dev -f` |
-| After editing a unit in `deploy/` | `sudo cp` it to `/etc/systemd/system/`, `sudo systemctl daemon-reload`, restart both |
+| After editing a unit in `deploy/` | **Never `sudo cp` before #223's cutover**: they run `/srv/notifier/{live,dev}`, which doesn't exist yet. The cutover installs them via `scripts/deploy.sh` |
 | After DB model changes | `uv run alembic upgrade head`, the same against `DEV_DATABASE_URL`, then restart both |
 | Which key was minted, revoked, or destroyed with its tenant | `journalctl -t notifier-keys` |
 
