@@ -93,10 +93,9 @@ docs/SOCRATICODE.md :: | `code-exploration` | `docs/SOCRATICODE.md` | this file
 docs/reference/drift-tests.md :: [ARCHITECTURE.md](../ARCHITECTURE.md#project-layout)
 
 # Same class as `The VM split (#43, done)` already acknowledged above: a `(#67)`
-# carried into a permanent anchor slug, which AGENTS.md's Logging entry links as
-# `#the-credential-audit-channel-67`. Nothing moved this run — the entry beside
-# that link was tightened and kept the link intact — so the heading stays as it
-# is rather than being renamed for a curation that did not touch it.
+# carried into a permanent anchor slug. Since 2026-12-22 the section lives in
+# docs/reference/credential-audit.md and this heading is the pointer left behind,
+# kept so `#the-credential-audit-channel-67` still resolves for old links.
 docs/DEPLOYMENT.md :: The credential audit channel (#67)
 
 # 2026-09-24 curation (ARCHITECTURE.md and SOCRATICODE.md split into annexes).
@@ -122,11 +121,14 @@ docs/SOCRATICODE.md :: and cross-repo search over it: [reference/shared-store.md
 docs/DEPLOYMENT.md :: cross-repo search (`codebase_search` with `includeLinked: true`
 tests/deploy/test_socraticode_config.py :: sibling repo linked for cross-repo search resolves
 tests/deploy/test_socraticode_config.py :: The guards below are the NOTIFIER_BIND_HOST rule applied to the shared store
+
 # 2026-12-22 curation (CI.md, credential-audit.md): CI.md's lead points at the
-# AGENTS.md section it details, which stays; both #-headings moved verbatim
-# from COMMANDS.md and DEPLOYMENT.md, and CI.md's is a link target.
+# AGENTS.md section it details, which stays; the #-heading moved verbatim from
+# DEPLOYMENT.md; the annex's lead-in and its COMMANDS.md link point at sections
+# that stay.
 docs/CI.md :: The detail behind [AGENTS.md § Continuous Integration](../AGENTS.md#continuous-integration):
-docs/CI.md :: Shipping: the local-gate attestation (#182)
 docs/reference/credential-audit.md :: The credential audit channel (#67)
 docs/reference/credential-audit.md :: An annex of [DEPLOYMENT.md](../DEPLOYMENT.md#routine-ops): what the key and
 docs/reference/credential-audit.md :: dispatched. [COMMANDS.md](../COMMANDS.md#deleting-a-tenant) has the flags and the
+docs/CI.md :: The attestation's commands are in [COMMANDS.md](COMMANDS.md#shipping-the-local-gate-attestation-182).
+tests/deploy/test_load_env.py :: "docs/COMMANDS.md",

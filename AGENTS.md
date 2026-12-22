@@ -31,9 +31,10 @@ Never re-derive these from the YAML:
 - **`pre-commit` runs ruff plus `scripts/check_ruff_exclude.py`, never
   pytest** (#126). A clean commit hook says nothing about correctness — only
   the local gate (`scripts/pre-ship.sh`) and CI do.
-- **What skips, and why CPython is pinned** — an attested PR head (#182), a
-  tested-tree merge commit (#163) and the one gate job, `merge-check` (#228):
-  [docs/CI.md](docs/CI.md#skip-rules-and-the-runner-pin).
+- **Skips and the CPython pin** — an attested PR head (#182), a tested-tree
+  merge commit (#163), the one gate job `merge-check` (#228):
+  [docs/CI.md](docs/CI.md#skip-rules-and-the-runner-pin). Push with `GH_TOKEN`
+  exported (`. scripts/load_env.sh`), or CI runs in full.
 
 <!-- BEGIN socraticode-policy -->
 ## Code Exploration Policy
@@ -247,7 +248,7 @@ The service is consumer-agnostic. Resist these temptations:
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — per-module inventory including `tests/` and `deploy/`, and the dependency policy every specifier is held to
 - [docs/COMMANDS.md](docs/COMMANDS.md) — every runnable command with its flags
-- [docs/CI.md](docs/CI.md) — what each CI run skips and why, the lint policy, and the local-gate attestation
+- [docs/CI.md](docs/CI.md) — what each CI run skips and why, the CPython pin, and the lint policy
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — VM setup, unit install, routine ops, and the environment-variable reference
 - [docs/RELEASING.md](docs/RELEASING.md) — cutting a release: the one version, every site mirroring it, the CI gates, and how a consumer adopts the SDK
 - [docs/reference/tailscale.md](docs/reference/tailscale.md) — the tailnet: node identity, ACL, the bind decision and the boot race it buys

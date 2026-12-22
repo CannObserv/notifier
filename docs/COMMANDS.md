@@ -190,7 +190,69 @@ branch and commit the workflow with `.gitattributes`, as #215 did.
 
 ## Shipping: the local-gate attestation (#182)
 
-Moved to [CI.md](CI.md#shipping-the-local-gate-attestation-182), with the skip rules it feeds.
+`.skills/attest-local-gate` is committed `on`, so shipping-work's `push.sh`
+gates before it pushes and attests the pass afterwards
+([upstream reference](../skills/shipping-work/references/attestation.md)):
+
+```bash
+. scripts/load_env.sh                                   # exports GH_TOKEN for the status write
+bash skills/shipping-work/scripts/push.sh               # gate, push, post gate/local
+GATE_STAMP=off bash skills/shipping-work/scripts/push.sh  # force a fresh gate run
+```
+
+1. The tree must be strictly clean: no untracked file, no dirty submodule.
+2. It asks `scripts/pre-ship.sh` about the tree. A pass already stamped for
+   this exact tree answers in under a second; otherwise the full gate runs
+   (~52s on this VM, 2026-11-22). A failing gate pushes nothing.
+3. It pushes the branch, then posts the commit status `gate/local` = success
+   on the pushed SHA and reads it back. Expect `Attestation: gate/local = success
+   posted on <sha>`. `ATTESTATION NOT POSTED` (a token without **Commit
+   statuses: Read and write**, or `GH_TOKEN` not exported) still pushes; CI
+   then runs in full. Never post the status by hand.
+
+`ci.yml`'s `merge-check` job reads that status on the PR head, and `test` is
+skipped for an attested one. The merge commit on `main` is a new, unattested
+SHA, so `test` runs there — unless an unattested PR run already passed on its
+tree (below). `migrations`, which carries CI's ruff, never skips on
+attestation, and `test` runs on the daily schedule, a manual run, a tag, a
+bot's PR or a fork's.
+`gate/local` is trust, not proof: anyone with push access can post it, so it is
+never a required status on its own.
+
+**The tested-tree rule** (#163). On a push, `merge-check` runs
+`scripts/ci_tested.sh "$GITHUB_SHA"`, a verbatim copy of init-project-fastapi's
+asset, whose default gate is `merge-check`. A merge commit skips `test` and
+`migrations` when a pull_request run of `ci.yml` on its second parent passed
+with every job green (`merge-check` may also be skipped), and its `test` job's step `tested tree <sha>` names the merge
+commit's own tree. A base that moved under the PR, a direct push, or GitHub
+not answering runs in full. So does an attested PR's merge: its PR run skipped
+`test`, so it never counts.
+
+**One gate, by the deploy core's name** (#228). deploying-releases' core
+reads a push run three ways: `merge-check` passed and every other job skipped
+(a tested tree, its evidence read again), no job skipped (an ordinary pass), or
+a mix (partly skipped, never a pass). The name is fixed in the core, so the
+attestation read and the rule share the one job. Ask the same question by hand:
+
+```bash
+CI_TESTED_TOKEN=$GH_TOKEN scripts/ci_tested.sh --repo CannObserv/notifier <sha>
+# exit 0 tested (evidence JSON on stdout), 1 not (reason on stderr), 2 no answer
+```
+
+Turn it off by committing `off` to the knob: CI then runs in full on every
+commit, and `push.sh` pushes without gating.
+
+A third hook, `ruff-exclude-symlinks`, runs `scripts/check_ruff_exclude.py`
+on a commit that stages a symlink or a TOML file. A file symlink into
+`skills-vendor/` resolves locally and dangles in CI, so ruff passes here on
+exactly the commit that turns CI's ruff red on main (#45, #124); the script
+reads the git index instead and refuses it, naming the `extend-exclude` entry
+to add (#126). Stdlib only, no database, so it can run as a hook where pytest
+cannot; `tests/ci/test_ruff_exclude.py` runs it again in CI:
+
+```bash
+uv run python scripts/check_ruff_exclude.py   # exit 1 names each unexcluded link
+```
 
 
 ## Generating a Fernet key
@@ -201,7 +263,7 @@ uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_
 
 ## Installing the shared Qdrant API key
 
-Moved with co-index's deploy surface (#90): [CannObserv/index `docs/installing-the-key.md`](https://github.com/CannObserv/index/blob/main/docs/installing-the-key.md). Clients run the installer from a read-only clone of that repo.
+Moved to [reference/shared-store.md](reference/shared-store.md#installing-the-shared-qdrant-api-key), beside the store it opens.
 
 ## Releasing
 

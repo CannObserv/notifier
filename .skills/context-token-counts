@@ -3,10 +3,10 @@
 # The offline estimators prefer a file's own last exact measurement to the
 # repo-wide figure in .skills/context-token-ratio, falling back to it for a
 # file never counted exactly or since drifted far from the size recorded here.
-14707 5955 AGENTS.md
+14759 5988 AGENTS.md
 25597 9600 docs/ARCHITECTURE.md
-7980 3109 docs/CI.md
-22364 8683 docs/COMMANDS.md
+4434 1718 docs/CI.md
+25714 9998 docs/COMMANDS.md
 22383 8885 docs/DEPLOYMENT.md
 9600 3624 docs/RELEASING.md
 23912 9156 docs/SKILLS.md
@@ -20,6 +20,6 @@
 1303 520 docs/reference/os-patching.md
 2307 836 docs/reference/request-timing.md
 5168 1987 docs/reference/scripts.md
-4909 1820 docs/reference/shared-store.md
+5181 1925 docs/reference/shared-store.md
 25073 9936 docs/reference/tailscale.md
 6118 2149 docs/reference/test-inventory.md
