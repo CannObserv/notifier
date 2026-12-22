@@ -6,20 +6,25 @@ shares one database with the live service on 9000 (see issue #21/#22, root
 incident CannObserv/archiver#98).
 
 This module is the single chokepoint: :func:`assert_safe_database_url` is
-called from :func:`src.core.database.get_database_url`, which every path that
-opens a connection crosses — the FastAPI app, ``scripts/seed_tenant.py``, and
-anything added later.
+called from every path that opens a connection —
+:func:`src.core.database.get_database_url` (the FastAPI app,
+``scripts/seed_tenant.py``, and anything added later),
+``src.core.schema_state``, and ``alembic/env.py`` in online mode.
 
-Two deliberate carve-outs:
+Alembic was exempt until #233, on the premise that ``main`` *was* the deployed
+code, so ``alembic upgrade head`` against production was the correct hand-run
+operation. #223's cutover ended that: production runs a release under
+``/srv/notifier/live`` and migrates through ``scripts/deploy.sh``'s
+``migrate`` hook, which sets the opt-in on live alone. A hand-run alembic
+command now refuses production like any other process; offline ``--sql``
+opens nothing and stays unguarded.
 
-* **Alembic is exempt.** ``alembic/env.py`` reads ``os.environ`` directly and
-  never calls this. That is intended: this host is both development and
-  production — ``main`` *is* the deployed code — so ``alembic upgrade head``
-  against production is the correct operation, not the bug. Still true since
-  #43 gave notifier its own VM: what stopped being shared is the *host*, not
-  the dev-and-prod-on-one-box arrangement that makes this carve-out necessary.
-* **The escape flag lives in the systemd unit, never an env file.**
-  ``scripts/load_env.sh`` loads ``/etc/notifier/.env`` (the unit's
+One deliberate rule:
+
+* **The escape flag is set per process, never in an env file.** It lives in
+  the production unit, in ``scripts/deploy_hooks.sh``'s ``migrate`` on live
+  (#223), and as a one-command prefix on a deliberate hand-run production
+  operation. ``scripts/load_env.sh`` loads ``/etc/notifier/.env`` (the unit's
   ``EnvironmentFile=``) and the repo ``.env`` into every shell; a flag placed
   in either would be inherited by every process that loads them, re-opening
   the hole for exactly the hand-run servers this guard targets.
@@ -120,9 +125,9 @@ def assert_safe_database_url(url: str) -> None:
     raise ProductionDatabaseError(
         f"Refusing to open production database {name!r}. Expected a name "
         f"ending in {' or '.join(NON_PRODUCTION_SUFFIXES)}. "
-        f"Use scripts/dev_server.sh for a dev server, or set "
-        f"{ALLOW_PROD_ENV_VAR}=1 for a deliberate production operation "
-        f"(in the systemd unit — never in an env file)."
+        f"To run a server by hand, use scripts/dev_server.sh. For a deliberate "
+        f"one-off production operation, set {ALLOW_PROD_ENV_VAR}=1 on that "
+        f"command alone, never in an env file."
     )
 
 

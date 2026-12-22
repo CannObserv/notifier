@@ -106,6 +106,22 @@ def test_assert_safe_names_the_escape_flag_in_the_message(monkeypatch):
         db_safety.assert_safe_database_url("postgresql+asyncpg://u@h/notifier")
 
 
+def test_production_refusal_gives_the_per_process_rule(monkeypatch):
+    """Most readers of this message are at a shell, so "in the systemd unit"
+    was the one fix that is wrong for them (#240). The server advice comes
+    first, and the opt-in is no pasteable recipe: someone hand-running uvicorn
+    (#22) reads this same text."""
+    monkeypatch.delenv(db_safety.ALLOW_PROD_ENV_VAR, raising=False)
+    with pytest.raises(db_safety.ProductionDatabaseError) as exc:
+        db_safety.assert_safe_database_url("postgresql+asyncpg://u@h/notifier")
+    message = str(exc.value)
+    flag = db_safety.ALLOW_PROD_ENV_VAR
+    assert "systemd unit" not in message
+    assert f"{flag}=1 on that command alone, never in an env file" in message
+    assert "server by hand, use scripts/dev_server.sh" in message
+    assert message.index("scripts/dev_server.sh") < message.index(flag)
+
+
 def test_assert_safe_allows_production_when_flag_set(monkeypatch):
     monkeypatch.setenv(db_safety.ALLOW_PROD_ENV_VAR, "1")
     db_safety.assert_safe_database_url("postgresql+asyncpg://u@h/notifier")
