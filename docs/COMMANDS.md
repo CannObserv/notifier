@@ -130,7 +130,7 @@ is unguarded (#233). Point them at dev. The emergency production form:
 ```bash
 DATABASE_URL="$DEV_DATABASE_URL" uv run alembic revision --autogenerate -m "description"  # generate new migration
 DATABASE_URL="$DEV_DATABASE_URL" uv run alembic current                                  # dev's revision
-uv run alembic upgrade head --sql                                                        # the SQL, no connection
+uv run alembic upgrade <rev>:head --sql                                                  # SQL from <rev>; no connection
 ```
 
 ## Testing
