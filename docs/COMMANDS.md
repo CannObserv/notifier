@@ -263,7 +263,7 @@ uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_
 
 ## Installing the shared Qdrant API key
 
-Moved with co-index's deploy surface (#90): [CannObserv/index `docs/installing-the-key.md`](https://github.com/CannObserv/index/blob/main/docs/installing-the-key.md). Clients run the installer from a read-only clone of that repo.
+Moved to [reference/shared-store.md](reference/shared-store.md#installing-the-shared-qdrant-api-key), beside the store it opens.
 
 ## Releasing
 
