@@ -116,7 +116,9 @@ sudo systemctl daemon-reload
 
 `deploy/notifier.service` carries `Environment=NOTIFIER_ALLOW_PROD_DB=1`. This
 is what lets the live service open the production database past the guard in
-`src/core/db_safety.py`. **Keep it in the unit.** `scripts/load_env.sh` loads
+`src/core/db_safety.py`. **Set it per process, never in an env file:** the
+unit, the `migrate` hook's live run (#223), or a one-command prefix on a
+deliberate hand-run production operation (#233). `scripts/load_env.sh` loads
 `/etc/notifier/.env` — the unit's one secrets file — and the repo `.env` into
 the ordinary shells of humans and agents; a flag placed in either would be
 inherited by every one of them and would re-open the hole the guard closes

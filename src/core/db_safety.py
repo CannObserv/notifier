@@ -19,10 +19,12 @@ operation. #223's cutover ended that: production runs a release under
 command now refuses production like any other process; offline ``--sql``
 opens nothing and stays unguarded.
 
-One deliberate carve-out:
+One deliberate rule:
 
-* **The escape flag lives in the systemd unit, never an env file.**
-  ``scripts/load_env.sh`` loads ``/etc/notifier/.env`` (the unit's
+* **The escape flag is set per process, never in an env file.** It lives in
+  the production unit, in ``scripts/deploy_hooks.sh``'s ``migrate`` on live
+  (#223), and as a one-command prefix on a deliberate hand-run production
+  operation. ``scripts/load_env.sh`` loads ``/etc/notifier/.env`` (the unit's
   ``EnvironmentFile=``) and the repo ``.env`` into every shell; a flag placed
   in either would be inherited by every process that loads them, re-opening
   the hole for exactly the hand-run servers this guard targets.
