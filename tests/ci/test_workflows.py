@@ -237,8 +237,8 @@ def test_migrations_job_builds_from_scratch_and_checks_for_drift(ci):
 
 
 def test_no_job_carries_the_production_opt_in(ci):
-    """alembic is exempt from the guard by design (src/core/db_safety.py), so
-    the migrations job needs no escape hatch — and nothing else may grow one.
+    """The migrations job's database ends in ``_test``, so alembic/env.py's
+    guard (#233) passes it with no escape hatch — and nothing may grow one.
 
     Checked against the parsed workflow, not the raw text: ci.yml explains in
     a comment why the flag is absent, and matching raw text would make that

@@ -6,18 +6,21 @@ shares one database with the live service on 9000 (see issue #21/#22, root
 incident CannObserv/archiver#98).
 
 This module is the single chokepoint: :func:`assert_safe_database_url` is
-called from :func:`src.core.database.get_database_url`, which every path that
-opens a connection crosses — the FastAPI app, ``scripts/seed_tenant.py``, and
-anything added later.
+called from every path that opens a connection —
+:func:`src.core.database.get_database_url` (the FastAPI app,
+``scripts/seed_tenant.py``, and anything added later),
+``src.core.schema_state``, and ``alembic/env.py`` in online mode.
 
-Two deliberate carve-outs:
+Alembic was exempt until #233, on the premise that ``main`` *was* the deployed
+code, so ``alembic upgrade head`` against production was the correct hand-run
+operation. #223's cutover ended that: production runs a release under
+``/srv/notifier/live`` and migrates through ``scripts/deploy.sh``'s
+``migrate`` hook, which sets the opt-in on live alone. A hand-run alembic
+command now refuses production like any other process; offline ``--sql``
+opens nothing and stays unguarded.
 
-* **Alembic is exempt.** ``alembic/env.py`` reads ``os.environ`` directly and
-  never calls this. That is intended: this host is both development and
-  production — ``main`` *is* the deployed code — so ``alembic upgrade head``
-  against production is the correct operation, not the bug. Still true since
-  #43 gave notifier its own VM: what stopped being shared is the *host*, not
-  the dev-and-prod-on-one-box arrangement that makes this carve-out necessary.
+One deliberate carve-out:
+
 * **The escape flag lives in the systemd unit, never an env file.**
   ``scripts/load_env.sh`` loads ``/etc/notifier/.env`` (the unit's
   ``EnvironmentFile=``) and the repo ``.env`` into every shell; a flag placed

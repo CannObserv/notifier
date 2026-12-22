@@ -7,6 +7,7 @@ from logging.config import fileConfig
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
+from src.core.db_safety import ProductionDatabaseError, assert_safe_database_url
 from src.core.models import Base
 from src.core.models.base import ULIDType
 
@@ -33,6 +34,28 @@ def get_url() -> str:
     )
 
 
+def get_safe_url() -> str:
+    """Return :func:`get_url` once ``src.core.db_safety`` allows opening it.
+
+    Online mode only: offline (``--sql``) opens nothing. Production migrates
+    through ``scripts/deploy.sh``, whose ``migrate`` hook sets the opt-in on
+    live alone (#223), so a hand-run command with ``scripts/load_env.sh``'s
+    production URL is refused (#233). The guard's own message, chained below
+    this one, advises the opt-in "in the systemd unit", which is wrong for a
+    migration, so this one says what to run instead.
+    """
+    url = get_url()
+    try:
+        assert_safe_database_url(url)
+    except ProductionDatabaseError as exc:
+        raise ProductionDatabaseError(
+            "alembic will not open production by hand: scripts/deploy.sh migrates "
+            "it, after dev (docs/DEPLOYMENT.md § Routine ops). For dev, run the "
+            'same command with DATABASE_URL="$DEV_DATABASE_URL".'
+        ) from exc
+    return url
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode — emit SQL without connecting."""
     context.configure(
@@ -57,7 +80,7 @@ def do_run_migrations(connection) -> None:
 
 async def run_async_migrations() -> None:
     """Run migrations in 'online' mode — async connection."""
-    connectable = create_async_engine(get_url())
+    connectable = create_async_engine(get_safe_url())
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)
     await connectable.dispose()
