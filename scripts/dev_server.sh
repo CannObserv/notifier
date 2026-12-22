@@ -28,7 +28,7 @@ if [[ "${NOTIFIER_DEV_SERVER_SKIP_ENV_FILES:-}" != "1" ]]; then
   . "$(dirname "${BASH_SOURCE[0]}")/load_env.sh"
 fi
 
-# Never inherit the production opt-in; it belongs to the systemd unit alone.
+# Never inherit the production opt-in: nothing this script runs may open production.
 unset NOTIFIER_ALLOW_PROD_DB
 
 if [[ -z "${DEV_DATABASE_URL:-}" ]]; then

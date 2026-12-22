@@ -116,7 +116,7 @@ Other tailnet nodes reach `http://notifier:9000` / `:9001`. **On this VM both
 | Testing a worktree/branch | `sudo systemctl stop notifier-dev`, then `./scripts/dev_server.sh` |
 | Debugging live / dev | `sudo journalctl -u notifier -f` · `-u notifier-dev -f` |
 | After editing a unit in `deploy/` | **Never `sudo cp` before #223's cutover**: they run `/srv/notifier/{live,dev}`, which doesn't exist yet. The cutover installs them via `scripts/deploy.sh` |
-| After DB model changes | `uv run alembic upgrade head`, the same against `DEV_DATABASE_URL`, then restart both |
+| After DB model changes | `scripts/deploy.sh` migrates dev, then live; hand-run alembic refuses production (#233) |
 | Which key was minted, revoked, or destroyed with its tenant | `journalctl -t notifier-keys` |
 
 Fuller spellings, with the reasoning beside each: [docs/DEPLOYMENT.md § Routine ops](docs/DEPLOYMENT.md#routine-ops).
@@ -134,7 +134,7 @@ sudo systemctl start notifier-dev  # hand it back
 live database (#22) — still the risk here, where both endpoints share a host
 and a cluster and only the database differs. `src/core/db_safety.py` refuses
 any database not ending `_test` or `_dev`, and its opt-in
-`NOTIFIER_ALLOW_PROD_DB=1` lives in the unit, never in an env file.
+`NOTIFIER_ALLOW_PROD_DB=1` is per process, never in an env file.
 
 ## Environment Variables
 
@@ -151,10 +151,9 @@ reads the primary checkout's `.env`. It still exports every value:
 . scripts/load_env.sh
 ```
 
-**This leaves `DATABASE_URL` pointing at production.** That is correct for
-`alembic upgrade head` and for `systemctl`, and wrong for everything else. Use
-`./scripts/dev_server.sh` for a server; `pytest` pins `DATABASE_URL` to the
-test database itself.
+**This leaves `DATABASE_URL` pointing at production**, wrong for every
+hand-run process. Use `./scripts/dev_server.sh` for a server and
+`DATABASE_URL="$DEV_DATABASE_URL"` for alembic (#233); `pytest` pins its own.
 
 Every variable, what sets it and why: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#environment-variables).
 
@@ -163,8 +162,8 @@ Every variable, what sets it and why: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#en
 ```bash
 uv sync
 
-# Load environment first — pytest needs TEST_DATABASE_URL, alembic needs
-# DATABASE_URL. Leaves DATABASE_URL on production; see below.
+# Load environment first — pytest needs TEST_DATABASE_URL, alembic
+# DEV_DATABASE_URL. Leaves DATABASE_URL on production; see below.
 . scripts/load_env.sh
 
 uv run pytest
@@ -185,8 +184,7 @@ uv run ruff format --check .
 uv run pre-commit run --all-files
 uv run pre-commit install            # once per clone — installs it as a git hook
 
-uv run alembic upgrade head          # apply all migrations
-uv run alembic revision --autogenerate -m "description"  # generate new migration
+DATABASE_URL="$DEV_DATABASE_URL" uv run alembic revision --autogenerate -m "description"
 ```
 
 Full reference: [docs/COMMANDS.md](docs/COMMANDS.md).
