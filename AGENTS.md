@@ -31,24 +31,10 @@ Never re-derive these from the YAML:
 - **`pre-commit` runs ruff plus `scripts/check_ruff_exclude.py`, never
   pytest** (#126). A clean commit hook says nothing about correctness — only
   the local gate (`scripts/pre-ship.sh`) and CI do.
-- **An attested PR head skips CI's `test` job** (#182). With
-  `.skills/attest-local-gate` committed `on`, shipping-work's `push.sh` gates
-  the exact tree, pushes the branch and posts `gate/local` = success; `ci.yml`'s
-  `merge-check` job reads it on the PR head. The merge commit on main is unattested,
-  so `test` runs there. `migrations` (the gate never runs alembic; it carries
-  CI's ruff) and every schedule, manual, bot or fork run never skip on it. `gate/local` is trust,
-  not proof — never a required status alone. Push with `GH_TOKEN` exported (`. scripts/load_env.sh`), else the write is refused and
-  CI runs in full. Turn it off by committing `off`.
-- **A merge commit whose tree a passing PR run tested skips `test` and
-  `migrations`** (#163): `merge-check` runs `scripts/ci_tested.sh` on a push.
-  Proof, not trust. An attested PR's run never counts (`test` skipped), so its
-  merge commit still runs in full. **One gate job, named `merge-check`**
-  (#228): the deploying-releases core reads a tested-tree skip from that name
-  alone, and refuses a push run partly skipped.
-- **CI pins CPython 3.12 and installs with `uv sync --locked`, deliberately.**
-  `[tool.coverage.run] core = "sysmon"` needs ≥3.12 and coverage ≥7.10; below
-  either it falls back silently and reports ~6 points low against the live
-  `fail_under = 80`. `tests/ci/` asserts both, so a runner change fails loudly.
+- **Skips and the CPython pin** — an attested PR head (#182), a tested-tree
+  merge commit (#163), the one gate job `merge-check` (#228):
+  [docs/CI.md](docs/CI.md#skip-rules-and-the-runner-pin). Push with `GH_TOKEN`
+  exported (`. scripts/load_env.sh`), or CI runs in full.
 
 <!-- BEGIN socraticode-policy -->
 ## Code Exploration Policy
@@ -228,13 +214,13 @@ Types: feat, fix, refactor, docs, test, chore, release (version bumps only — s
 **Logging:** `logger = get_logger(__name__)`, imported from `src.core.logging`.
 Entry points only: call `configure_logging()` once — it binds **stdout**.
 Credential scripts call `configure_script_logging()` instead ([the audit
-channel](docs/DEPLOYMENT.md#the-credential-audit-channel-67)).
+channel](docs/reference/credential-audit.md)).
 
 **Date & Time:**
 - All UTC
 - ISO 8601: `YYYY-MM-DDTHH:MM:SS.ffffffZ` (timestamps), `YYYY-MM-DD` (dates)
 
-**Lint:** ruff `select` is the whole analysis gate between a commit and CI (`pre-commit` skips pytest), and `tests/ci/test_lint_selectors.py` asserts the list, since `ASYNC` finds nothing here and a clean run proves nothing. **`ASYNC210` matches blocking HTTP by *name*** — `client.get(...)` on an instance passes, so green lint is not proof no handler blocks. [Detail](docs/ARCHITECTURE.md#lint-policy).
+**Lint:** ruff `select` is the whole analysis gate between a commit and CI (`pre-commit` skips pytest), and `tests/ci/test_lint_selectors.py` asserts the list, since `ASYNC` finds nothing here and a clean run proves nothing. **`ASYNC210` matches blocking HTTP by *name*** — `client.get(...)` on an instance passes, so green lint is not proof no handler blocks. [Detail](docs/CI.md#lint-policy).
 
 **Dependencies:** four rules, all asserted by `tests/ci/test_dependencies.py` — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#dependency-policy) before adding or bumping one
 
@@ -262,6 +248,7 @@ The service is consumer-agnostic. Resist these temptations:
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — per-module inventory including `tests/` and `deploy/`, and the dependency policy every specifier is held to
 - [docs/COMMANDS.md](docs/COMMANDS.md) — every runnable command with its flags
+- [docs/CI.md](docs/CI.md) — what each CI run skips and why, the CPython pin, and the lint policy
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — VM setup, unit install, routine ops, and the environment-variable reference
 - [docs/RELEASING.md](docs/RELEASING.md) — cutting a release: the one version, every site mirroring it, the CI gates, and how a consumer adopts the SDK
 - [docs/reference/tailscale.md](docs/reference/tailscale.md) — the tailnet: node identity, ACL, the bind decision and the boot race it buys

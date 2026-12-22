@@ -22,6 +22,7 @@ DOCS = [
     "README.md",
     "docs/COMMANDS.md",
     "docs/DEPLOYMENT.md",
+    "docs/CI.md",
     "clients/python/README.md",
     # Not prose, and the most-read copy of the recipe there is: it is the
     # error message a developer meets at the moment they need it. It carried

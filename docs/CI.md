@@ -1,0 +1,71 @@
+# CI — what runs, what skips, and the gates behind it
+
+The detail behind [AGENTS.md § Continuous Integration](../AGENTS.md#continuous-integration):
+which runs skip which jobs and why, and the lint policy CI's ruff step enforces.
+The attestation's commands are in [COMMANDS.md](COMMANDS.md#shipping-the-local-gate-attestation-182).
+
+## Skip rules and the runner pin
+
+- **An attested PR head skips CI's `test` job** (#182). With
+  `.skills/attest-local-gate` committed `on`, shipping-work's `push.sh` gates
+  the exact tree, pushes the branch and posts `gate/local` = success; `ci.yml`'s
+  `merge-check` job reads it on the PR head. The merge commit on main is unattested,
+  so `test` runs there. `migrations` (the gate never runs alembic; it carries
+  CI's ruff) and every schedule, manual, bot or fork run never skip on it. `gate/local` is trust,
+  not proof — never a required status alone. Push with `GH_TOKEN` exported (`. scripts/load_env.sh`), else the write is refused and
+  CI runs in full. Turn it off by committing `off`.
+- **A merge commit whose tree a passing PR run tested skips `test` and
+  `migrations`** (#163): `merge-check` runs `scripts/ci_tested.sh` on a push.
+  Proof, not trust. An attested PR's run never counts (`test` skipped), so its
+  merge commit still runs in full. **One gate job, named `merge-check`**
+  (#228): the deploying-releases core reads a tested-tree skip from that name
+  alone, and refuses a push run partly skipped.
+- **CI pins CPython 3.12 and installs with `uv sync --locked`, deliberately.**
+  `[tool.coverage.run] core = "sysmon"` needs ≥3.12 and coverage ≥7.10; below
+  either it falls back silently and reports ~6 points low against the live
+  `fail_under = 80`. `tests/ci/` asserts both, so a runner change fails loudly.
+
+## Lint policy
+
+`[tool.ruff.lint] select` is the entire static-analysis surface between a
+commit and CI: `pre-commit` runs ruff and never pytest, and CI's `migrations`
+job runs the same two ruff commands (the `lint` job until #163). The hook's one non-ruff entry,
+`scripts/check_ruff_exclude.py`, checks ruff's *config* against the git index
+rather than analysing code (#126). A family dropped from that list stops
+checking without failing anything, so `tests/ci/test_lint_selectors.py`
+asserts the list by name.
+
+**`ASYNC` (#66).** Every route handler in `src/api/routes/` is `async def`,
+sharing one event loop with the Apprise dispatch path. A blocking call in a
+handler — sync `httpx`, `requests`, `time.sleep`, `open()`, a subprocess —
+stalls every concurrent request, and the symptom is latency under load rather
+than a failure anyone can attribute to a line. The family reported **0
+findings** on adoption; its whole value is prospective, which is also why a
+clean `ruff check .` is not evidence it is still selected.
+
+Its limit is worth knowing before trusting it: **`ASYNC210` matches blocking
+HTTP by call name** (`httpx.get`, `requests.post`) and does not infer the type
+of an arbitrary client instance. `client.get(...)` inside an `async def`
+passes, which is exactly the shape in `scripts/rotate_key.py` and why the
+count was 0 rather than 1. The rule narrows the hole; it does not close it,
+and a clean run is not proof no handler blocks.
+
+**`FAST`.** 62 findings on adoption, none a bug — a style decision, landed
+separately from the one-line `ASYNC` change and in two commits, because both
+fixes are marked unsafe for real reasons:
+
+- **`FAST001`** (20) drops `response_model=` where the return annotation says
+  the same thing. Where the two *disagree*, `response_model=` is what
+  serializes — so the check before adopting was the OpenAPI dump, which is
+  byte-identical across the change, leaving
+  `clients/python/.../generated/` unchanged and `sdk-staleness.yml` with
+  nothing to trip on. `health.py`'s `ready()` is the site where they do
+  disagree (it returns `JSONResponse`), and it correctly kept its
+  `response_model=`.
+- **`FAST002`** (42) replaces `x: X = Depends(...)` with
+  `Annotated[X, Depends(...)]` across every route handler — its own commit
+  because it touches the default-argument shape of every endpoint at once.
+  Its reach stops at path operations, the family's blind spot alongside
+  `ASYNC210`'s: the dependency *functions* in `src/api/deps.py` are not
+  endpoints, so `require_api_key` keeps `= Depends(api_key_header)` with ruff
+  clean. That shape is correct there, not an unconverted leftover.
