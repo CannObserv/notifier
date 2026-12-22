@@ -52,6 +52,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from src.core import db_safety
 from tests.ci.test_dependencies import TABLES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -244,8 +245,6 @@ def test_no_job_carries_the_production_opt_in(ci):
     a comment why the flag is absent, and matching raw text would make that
     comment fail the test it documents.
     """
-    from src.core import db_safety
-
     flag = db_safety.ALLOW_PROD_ENV_VAR
     assert flag not in ci.get("env", {})
     for name, job in ci["jobs"].items():
