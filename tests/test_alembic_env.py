@@ -90,6 +90,20 @@ def test_refusal_points_at_the_deploy_and_the_dev_recipe():
     assert 'DATABASE_URL="$DEV_DATABASE_URL"' in text
 
 
+def test_empty_url_is_refused_without_calling_it_production():
+    """``DATABASE_URL="$DEV_DATABASE_URL"`` with the dev name unset gives an
+    empty URL: refused, since the guard fails closed, but for the reason the
+    guard gives — env.py's message must not claim it named production."""
+    result = run_alembic("current", url="")
+    text = output(result)
+    assert result.returncode != 0
+    assert REFUSAL in text
+    assert "no scheme" in text
+    assert "will not open production" not in text
+    assert "DEV_DATABASE_URL" in text
+    assert CONNECT_REFUSED not in text
+
+
 def test_production_url_with_opt_in_gets_past_the_guard():
     result = run_alembic("current", url=PRODUCTION_URL, opt_in=True)
     text = output(result)

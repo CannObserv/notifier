@@ -40,18 +40,21 @@ def get_safe_url() -> str:
     Online mode only: offline (``--sql``) opens nothing. Production migrates
     through ``scripts/deploy.sh``, whose ``migrate`` hook sets the opt-in on
     live alone (#223), so a hand-run command with ``scripts/load_env.sh``'s
-    production URL is refused (#233). The guard's own message, chained below
-    this one, advises the opt-in "in the systemd unit", which is wrong for a
-    migration, so this one says what to run instead.
+    production URL is refused (#233). The guard's own message, chained above
+    this one in the traceback, gives the reason — a production name, or a URL
+    it cannot read, such as an empty ``$DEV_DATABASE_URL`` — but advises the
+    opt-in "in the systemd unit", which is wrong for a migration, so this one
+    says what to run instead without assuming which reason fired.
     """
     url = get_url()
     try:
         assert_safe_database_url(url)
     except ProductionDatabaseError as exc:
         raise ProductionDatabaseError(
-            "alembic will not open production by hand: scripts/deploy.sh migrates "
-            "it, after dev (docs/DEPLOYMENT.md § Routine ops). For dev, run the "
-            'same command with DATABASE_URL="$DEV_DATABASE_URL".'
+            "alembic refused this DATABASE_URL by hand (reason above). Production "
+            "migrates through scripts/deploy.sh, after dev (docs/DEPLOYMENT.md § "
+            'Routine ops). For dev, run the same command with DATABASE_URL="$DEV_DATABASE_URL", '
+            "and check DEV_DATABASE_URL is set."
         ) from exc
     return url
 
