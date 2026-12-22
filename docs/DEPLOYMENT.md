@@ -59,10 +59,11 @@ grep -q '^DEV_DATABASE_URL=' .env 2>/dev/null || \
   echo 'DEV_DATABASE_URL=postgresql+asyncpg://notifier:notifier@localhost:5432/notifier_dev' >> .env
 
 # Install dependencies + apply migrations — both databases, since an
-# unmigrated notifier_dev also refuses to start (#23)
+# unmigrated notifier_dev also refuses to start (#23). alembic refuses a
+# production name without the opt-in (#233): this one-time run is deliberate.
 uv sync
 . scripts/load_env.sh
-uv run alembic upgrade head
+NOTIFIER_ALLOW_PROD_DB=1 uv run alembic upgrade head
 DATABASE_URL="$DEV_DATABASE_URL" uv run alembic upgrade head
 
 # Install systemd units — production on :9000, dev endpoint on :9001.
@@ -215,14 +216,13 @@ git -C /home/exedev/notifier pull --ff-only
 (cd /home/exedev/notifier && uv sync --locked)
 sudo systemctl restart notifier notifier-dev
 
-# Apply pending migrations then restart. alembic/env.py reads DATABASE_URL
-# directly and is deliberately exempt from the db_safety guard — production is
-# the correct target here. The dev database needs the same migration, or
-# notifier-dev refuses to start (#23).
-. scripts/load_env.sh
-uv run alembic upgrade head
-DATABASE_URL="$DEV_DATABASE_URL" uv run alembic upgrade head
-sudo systemctl restart notifier notifier-dev
+# Migrations: scripts/deploy.sh applies them, its migrate hook upgrading dev
+# then live from the release, the opt-in on live alone. alembic/env.py refuses
+# a production name by hand (#233). Emergency only — a hand-run production
+# command, from the live release so it runs production's code; the URL loads
+# from /etc/notifier/.env and never reaches argv:
+cd -P /srv/notifier/live && . scripts/load_env.sh
+NOTIFIER_ALLOW_PROD_DB=1 .venv/bin/python -I -m alembic current
 
 # Logs
 sudo journalctl -u notifier -f

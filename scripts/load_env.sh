@@ -17,9 +17,10 @@
 # Resolves the repo from this script's own location, so it works when
 # sourced from a subdirectory such as clients/python.
 #
-# NOTE: this leaves DATABASE_URL pointing at PRODUCTION. That is the intended
-# target for `alembic upgrade head` and for systemctl, and wrong for anything
-# else — use scripts/dev_server.sh for a server, and pytest pins its own.
+# NOTE: this leaves DATABASE_URL pointing at PRODUCTION, wrong for every
+# hand-run process: use scripts/dev_server.sh for a server and
+# DATABASE_URL="$DEV_DATABASE_URL" for alembic, which refuses production
+# without the opt-in (#233); pytest pins its own.
 # Executing this instead of sourcing it exports into a subshell that exits
 # immediately, leaving the caller with nothing and no error. Fail loudly.
 # ${BASH_SOURCE[0]} equals $0 only when the script is executed, never sourced.

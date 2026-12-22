@@ -30,20 +30,22 @@ tree's `.venv` binaries, never `uv`, under a named allowlist, so no repo
 cuts over, the unit's `DEV_DATABASE_URL` comes from `/etc/notifier/dev.env`
 instead, and a hand-run server needs a synced `.venv` (`uv sync`).
 
-**Loading these leaves `DATABASE_URL` pointing at production.** That is the
-intended target for `alembic upgrade head` — on this single-VM setup `main`
-*is* the deployed code — and wrong for everything else:
+**Loading these leaves `DATABASE_URL` pointing at production**, which is
+wrong for every hand-run process. Each row swaps in its own database, or
+refuses production's:
 
 | Want | Use | Database |
 |---|---|---|
 | Dev endpoint (:9001) | `sudo systemctl restart notifier-dev` | `notifier_dev` |
 | Dev server by hand | `./scripts/dev_server.sh` | `notifier_dev` |
 | Tests | `uv run pytest` | `notifier_test` (pinned by `tests/conftest.py`) |
-| Migrations | `uv run alembic upgrade head` | production, deliberately |
+| Migrations | `scripts/deploy.sh` (its `migrate` hook) | `notifier_dev`, then production |
+| Alembic by hand | `DATABASE_URL="$DEV_DATABASE_URL" uv run alembic …` | `notifier_dev`; production refused (#233) |
 
 `src/core/db_safety.py` refuses any database whose name does not end in
-`_test` or `_dev`. The opt-in `NOTIFIER_ALLOW_PROD_DB=1` lives in
-`deploy/notifier.service` and must never be added to an env file — every
+`_test` or `_dev`, alembic's online commands included (#233). The opt-in
+`NOTIFIER_ALLOW_PROD_DB=1` lives in `deploy/notifier.service` and the
+`migrate` hook's live run, and must never be added to an env file — every
 process that sources the file would inherit it.
 
 ## Service Management
@@ -117,10 +119,18 @@ DATABASE_URL="$DEV_DATABASE_URL" uv run alembic upgrade head
 
 ## Migrations
 
+`scripts/deploy.sh` applies them: its `migrate` hook upgrades `notifier_dev`,
+then production, each from the release being deployed. `alembic/env.py` runs
+every connecting command (`upgrade`, `downgrade`, `current`, `check`,
+`revision --autogenerate`) through `src/core/db_safety.py`, so with
+`load_env.sh`'s production URL they refuse; offline `--sql` opens nothing and
+is unguarded (#233). Point them at dev. The emergency production form:
+[DEPLOYMENT.md § Routine ops](DEPLOYMENT.md#routine-ops).
+
 ```bash
-uv run alembic upgrade head                              # apply all migrations
-uv run alembic revision --autogenerate -m "description"  # generate new migration
-uv run alembic downgrade -1                              # roll back one
+DATABASE_URL="$DEV_DATABASE_URL" uv run alembic revision --autogenerate -m "description"  # generate new migration
+DATABASE_URL="$DEV_DATABASE_URL" uv run alembic current                                  # dev's revision
+uv run alembic upgrade head --sql                                                        # the SQL, no connection
 ```
 
 ## Testing
