@@ -11,10 +11,10 @@ uv sync
 uv run pre-commit install   # once per clone — gates commits on ruff check + format
                             # note: no tests. Only CI runs the suite.
 
-# Load secrets, then apply migrations. This leaves DATABASE_URL pointing at
-# production, which is what alembic wants here — main is the deployed code.
+# Load secrets, then migrate the dev database. Loading leaves DATABASE_URL on
+# production, which alembic refuses by hand (#233); scripts/deploy.sh migrates it.
 . scripts/load_env.sh
-uv run alembic upgrade head
+DATABASE_URL="$DEV_DATABASE_URL" uv run alembic upgrade head
 
 # Dev server: guarded, port 9001, runs against DEV_DATABASE_URL (notifier_dev)
 ./scripts/dev_server.sh
