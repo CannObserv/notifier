@@ -116,7 +116,7 @@ Other tailnet nodes reach `http://notifier:9000` / `:9001`. **On this VM both
 | Testing a worktree/branch | `sudo systemctl stop notifier-dev`, then `./scripts/dev_server.sh` |
 | Debugging live / dev | `sudo journalctl -u notifier -f` · `-u notifier-dev -f` |
 | After editing a unit in `deploy/` | **Never `sudo cp` before #223's cutover**: they run `/srv/notifier/{live,dev}`, which doesn't exist yet. The cutover installs them via `scripts/deploy.sh` |
-| After DB model changes | Merged: `scripts/deploy.sh` — its `migrate` hook upgrades dev, then live. Hand-run alembic refuses production without the opt-in (#233) |
+| After DB model changes | `scripts/deploy.sh` migrates dev, then live; hand-run alembic refuses production (#233) |
 | Which key was minted, revoked, or destroyed with its tenant | `journalctl -t notifier-keys` |
 
 Fuller spellings, with the reasoning beside each: [docs/DEPLOYMENT.md § Routine ops](docs/DEPLOYMENT.md#routine-ops).
@@ -153,9 +153,7 @@ reads the primary checkout's `.env`. It still exports every value:
 
 **This leaves `DATABASE_URL` pointing at production**, wrong for every
 hand-run process. Use `./scripts/dev_server.sh` for a server and
-`DATABASE_URL="$DEV_DATABASE_URL"` for alembic, whose online commands refuse
-production without the opt-in (#233); `pytest` pins `DATABASE_URL` to the test
-database itself.
+`DATABASE_URL="$DEV_DATABASE_URL"` for alembic (#233); `pytest` pins its own.
 
 Every variable, what sets it and why: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#environment-variables).
 
@@ -186,7 +184,6 @@ uv run ruff format --check .
 uv run pre-commit run --all-files
 uv run pre-commit install            # once per clone — installs it as a git hook
 
-# Migrations apply by scripts/deploy.sh; by hand, alembic refuses production (#233)
 DATABASE_URL="$DEV_DATABASE_URL" uv run alembic revision --autogenerate -m "description"
 ```
 
