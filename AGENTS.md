@@ -134,7 +134,7 @@ sudo systemctl start notifier-dev  # hand it back
 live database (#22) — still the risk here, where both endpoints share a host
 and a cluster and only the database differs. `src/core/db_safety.py` refuses
 any database not ending `_test` or `_dev`, and its opt-in
-`NOTIFIER_ALLOW_PROD_DB=1` lives in the unit, never in an env file.
+`NOTIFIER_ALLOW_PROD_DB=1` is per process, never in an env file.
 
 ## Environment Variables
 

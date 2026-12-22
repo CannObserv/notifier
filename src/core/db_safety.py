@@ -125,9 +125,9 @@ def assert_safe_database_url(url: str) -> None:
     raise ProductionDatabaseError(
         f"Refusing to open production database {name!r}. Expected a name "
         f"ending in {' or '.join(NON_PRODUCTION_SUFFIXES)}. "
-        f"Use scripts/dev_server.sh for a dev server, or set "
-        f"{ALLOW_PROD_ENV_VAR}=1 for a deliberate production operation "
-        f"(in the systemd unit — never in an env file)."
+        f"To run a server by hand, use scripts/dev_server.sh. For a deliberate "
+        f"one-off production operation, set {ALLOW_PROD_ENV_VAR}=1 on that "
+        f"command alone, never in an env file."
     )
 
 

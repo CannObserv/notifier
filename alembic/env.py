@@ -42,9 +42,9 @@ def get_safe_url() -> str:
     live alone (#223), so a hand-run command with ``scripts/load_env.sh``'s
     production URL is refused (#233). The guard's own message, chained above
     this one in the traceback, gives the reason — a production name, or a URL
-    it cannot read, such as an empty ``$DEV_DATABASE_URL`` — but advises the
-    opt-in "in the systemd unit", which is wrong for a migration, so this one
-    says what to run instead without assuming which reason fired.
+    it cannot read, such as an empty ``$DEV_DATABASE_URL`` — but offers the
+    opt-in, and a migration should go through the deploy instead, so this one
+    says what to run without assuming which reason fired.
     """
     url = get_url()
     try:

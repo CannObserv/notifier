@@ -83,8 +83,8 @@ def test_production_url_without_opt_in_is_refused(command):
 
 
 def test_refusal_points_at_the_deploy_and_the_dev_recipe():
-    """The guard's stock advice (the opt-in "in the systemd unit") is wrong
-    for a migration; env.py's own message, chained above it, says what to do."""
+    """The guard's own message offers the opt-in, but a migration should go
+    through the deploy; env.py's message, raised from it, says what to do."""
     text = output(run_alembic("current", url=PRODUCTION_URL))
     assert "scripts/deploy.sh" in text
     assert 'DATABASE_URL="$DEV_DATABASE_URL"' in text
