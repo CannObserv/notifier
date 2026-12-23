@@ -60,9 +60,11 @@ HOST_CONFIGS=(
   "system.conf.d/zz-cannobserv-log-target.conf=/etc/systemd/system.conf.d/zz-cannobserv-log-target.conf"
 )
 DERIVED_CONFIGS=()
-# Empty until co-status's drift monitor and its key exist (#223 step 9): then
-# notifier-drift.timer. The drift service and timer install disabled until then.
-ENABLE_NEW=()
+# Started once the deploy that installs it verifies: right for a new host. A
+# deploy enables only units it installs, so this host's timer, installed at the
+# cutover before its monitor existed, was enabled by hand (#223 step 9), and a
+# timer the operator disables stays off.
+ENABLE_NEW=("notifier-drift.timer")
 # ~119M a release on a 20G disk at 64%: three, besides the builds live and dev
 # link and the ones a deploy replaced, which is always the rollback target.
 KEEP=3
