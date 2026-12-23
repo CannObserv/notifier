@@ -88,8 +88,9 @@ filterwarnings = [
 # The drift check (#223, deploying-releases' references/drift.md): scripts/
 # deploy_drift.py, run hourly from the live release by notifier-drift.timer,
 # asks GitHub whether live lags main in code that runs, and whether the host's
-# units and host configs match the live release. No `monitor` until co-status
-# has one (#223 step 9): until then it journals and sends nothing.
+# units and host configs match the live release. `monitor` is co-status's
+# co-notifier-drift (CannObserv/status#217); without it the check journals and
+# sends nothing.
 # runtime_paths is what a release runs: the app, its migrations, the launch
 # scripts and what they read (load_env.sh lifts pre-ship.sh's parser), the
 # credential scripts run from the live release, and the units. pyproject.toml
@@ -98,6 +99,7 @@ filterwarnings = [
 # HOST_CONFIGS, which that test holds equal.
 [tool.deploying-releases.drift]
 repo = "CannObserv/notifier"
+monitor = "01MAGP1KC5HK7T0KP0BGZFAX2B"
 runtime_paths = [
     "src/*",
     "alembic/*",
