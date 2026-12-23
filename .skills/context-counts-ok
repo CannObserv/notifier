@@ -8,7 +8,7 @@ AGENTS.md :: stable :: Two packages, one boundary:
 AGENTS.md :: enumerated :: The two sweeps are the only thing watching for consumer silence,
 
 # The numbered list directly beneath is the enumeration.
-AGENTS.md :: enumerated :: Two env files, loaded in order (later values override):
+AGENTS.md :: enumerated :: Three env files, loaded in order (later values override):
 
 # tests/ci/test_dependencies.py is named in the sentence itself and asserts
 # each rule; docs/ARCHITECTURE.md#dependency-policy carries them written out.

@@ -13,9 +13,10 @@ from pydantic import BaseModel
 class HealthResponse(BaseModel):
     """Liveness payload, including which deployment answered.
 
-    ``build`` cannot distinguish the two endpoints: both units serve one
-    working tree, so the SHA agreeing is correct and will keep agreeing
-    (#58). ``environment`` is the field to assert on, and it carries the same
+    ``build`` cannot distinguish the two endpoints: each runs its own
+    release, and a deploy usually moves both to the same one, so neither a
+    matching build nor a differing one says which answered (#58).
+    ``environment`` is the field to assert on, and it carries the same
     vocabulary as an API key's own marking — so a consumer sees the mismatch
     here before ``require_api_key`` refuses the key: 401 for a key this
     database does not hold (a ``notifier_dev`` key sent to production is

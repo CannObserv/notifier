@@ -128,7 +128,11 @@ def test_dev_server_refuses_when_no_dev_database_is_configured():
         timeout=60,
     )
     assert result.returncode != 0
-    assert "DEV_DATABASE_URL" in result.stdout + result.stderr
+    assert "DEV_DATABASE_URL" in result.stderr
+    # The one place it lives (#223): the unit's EnvironmentFile=, which
+    # load_env.sh reads for a hand-run server too.
+    assert "/etc/notifier/dev.env" in result.stderr
+    assert ">> .env" not in result.stderr, "it points at the repo .env"
 
 
 VENV_TOOLS = ("python", "alembic", "uvicorn")
@@ -225,6 +229,8 @@ PLANTED = {
     "TEST_DATABASE_URL": "postgresql+asyncpg://u@h/notifier_test",
     # No uv runs since #223, so no UV_* name is passed at all.
     "UV_PUBLISH_TOKEN": "planted",
+    # /health reads the release's REVISION, never this (#223).
+    "BUILD_ID": "planted",
 }
 
 
@@ -247,14 +253,13 @@ def test_dev_server_passes_what_the_server_reads(tmp_path):
     """Getting the allowlist wrong takes down the endpoint consumers use.
 
     Each name here is read by the exec'd process: DATABASE_URL by the engine
-    and alembic, NOTIFIER_SECRET_KEY by crypto, BUILD_ID by /health,
+    and alembic, NOTIFIER_SECRET_KEY by crypto,
     NOTIFIER_APP_URL by the dispatcher, NOTIFIER_AUDIT_SOCKET by main.py's
     audit logging. PYTHONDONTWRITEBYTECODE keeps a read-only release's
     interpreter from trying to write bytecode beside it.
     """
     wanted = {
         "NOTIFIER_SECRET_KEY": "unused",
-        "BUILD_ID": "abc1234",
         "NOTIFIER_APP_URL": "https://example.test",
         "NOTIFIER_AUDIT_SOCKET": "/run/test.sock",
     }

@@ -1,8 +1,10 @@
 # Source this; do not execute it:  . scripts/load_env.sh
 #
-# Loads /etc/notifier/.env (production secrets) then the repo .env (dev/agent
-# secrets), exporting every assignment. Both are optional, so a fresh clone
-# works. From a linked worktree with no .env of its own it reads the primary
+# Loads /etc/notifier/.env (production secrets), /etc/notifier/dev.env
+# (DEV_DATABASE_URL alone, which notifier-dev.service reads too, #223), then the
+# repo .env (dev/agent secrets), exporting every assignment; a later file wins.
+# Each is optional, so a fresh clone works, and so does a release, which has no
+# repo .env. From a linked worktree with no .env of its own it reads the primary
 # checkout's, the only place a git-ignored .env lives.
 #
 # Parses the files, never sources them (#154): sourcing runs a secrets file as
@@ -33,7 +35,8 @@ fi
 # The names are prefixed because the parser exports into this scope: an env
 # file key named like a plain local would land there instead.
 _notifier_load_env() {
-  local _notifier_root=$1 _notifier_etc="/etc/notifier/.env" _notifier_file _notifier_git
+  local _notifier_root=$1 _notifier_file _notifier_git
+  local _notifier_etc="/etc/notifier/.env" _notifier_dev="/etc/notifier/dev.env"
   local PRE_SHIP_ENV_NAMES=""   # the parser appends here; the ship gate's, not ours
   eval "$(sed -n '/^load_env() [{]/,/^[}]/p' "$_notifier_root/scripts/pre-ship.sh" 2>/dev/null)"
   if ! declare -F load_env > /dev/null; then
@@ -46,6 +49,7 @@ _notifier_load_env() {
     _notifier_file="$(dirname "$_notifier_git")/.env"
   fi
   load_env "$_notifier_etc"
+  load_env "$_notifier_dev"
   load_env "$_notifier_file"
 }
 _notifier_load_env "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || {

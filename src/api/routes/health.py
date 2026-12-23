@@ -58,7 +58,7 @@ async def health() -> HealthResponse:
 
     Unauthenticated, so a consumer can establish which deployment it is
     talking to before it has a key that works. ``build`` cannot answer that:
-    both endpoints serve one working tree, so the commit agrees on either.
+    each endpoint runs its own release, and the two are usually the same one.
 
     ``database`` and ``environment`` are read from the configured URL, which
     is what keeps this a no-DB probe; ``/ready`` reports the database actually

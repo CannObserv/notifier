@@ -17,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 LOADER = REPO_ROOT / "scripts" / "load_env.sh"
 WRAPPER = REPO_ROOT / "scripts" / "pre-ship.sh"
 ETC_LINE = '="/etc/notifier/.env"'
+DEV_LINE = '="/etc/notifier/dev.env"'
 DOCS = [
     "AGENTS.md",
     "README.md",
@@ -75,13 +76,19 @@ def test_loader_lifts_the_parser_from_the_tracked_wrapper():
 
 
 def _repo(tmp_path: Path, *, wrapper: bool = True) -> tuple[Path, Path]:
-    """A scratch repo holding the loader and its parser, and the path standing in for /etc."""
+    """A scratch repo holding the loader and its parser, and the path standing in for /etc.
+
+    ``etc.env`` stands in for /etc/notifier/.env, and ``dev.env`` beside it
+    for /etc/notifier/dev.env. Neither exists until a test writes it.
+    """
     root = tmp_path / "repo"
     (root / "scripts").mkdir(parents=True)
     etc_env = tmp_path / "etc.env"
     body = LOADER.read_text()
-    assert body.count(ETC_LINE) == 1, "the test rewrites this line; keep it literal"
-    (root / "scripts" / "load_env.sh").write_text(body.replace(ETC_LINE, f'="{etc_env}"'))
+    for line, stand_in in ((ETC_LINE, etc_env), (DEV_LINE, tmp_path / "dev.env")):
+        assert body.count(line) == 1, f"the test rewrites {line}; keep it literal"
+        body = body.replace(line, f'="{stand_in}"')
+    (root / "scripts" / "load_env.sh").write_text(body)
     if wrapper:
         (root / "scripts" / "pre-ship.sh").write_text(WRAPPER.read_text())
     _git(root, "init", "-q")
@@ -120,8 +127,11 @@ def _out(result: subprocess.CompletedProcess[str]) -> dict[str, str]:
     return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
 
 
-def test_loader_loads_both_files_in_order_and_exports_them(tmp_path):
-    """/etc first, repo .env over it; spaces and matched quotes survive."""
+def test_loader_works_without_dev_env_and_exports_what_it_loads(tmp_path):
+    """/etc first, repo .env over it; spaces and matched quotes survive.
+
+    No dev.env here, as on a clone or a production-only host.
+    """
     root, etc_env = _repo(tmp_path)
     etc_env.write_text("# system\nSHARED=etc\nSPACED=two words\n")
     (root / ".env").write_text("export SHARED=repo\nQUOTED=\"a 'b' c\"\nnot a line\n9BAD=x\n")
@@ -132,6 +142,22 @@ def test_loader_loads_both_files_in_order_and_exports_them(tmp_path):
     assert out["SPACED"] == "two words"
     assert out["QUOTED"] == "a 'b' c"
     assert out["EXPORTED"] == "1", "loaded values reach child processes"
+
+
+def test_loader_reads_dev_env_between_the_other_two(tmp_path):
+    """/etc/notifier/dev.env holds DEV_DATABASE_URL, for the unit and every shell (#223).
+
+    Over /etc/notifier/.env, under the repo .env, so a developer's own copy
+    of a name still wins.
+    """
+    root, etc_env = _repo(tmp_path)
+    etc_env.write_text("SHARED=etc\nSPACED=etc\nQUOTED=etc\n")
+    (tmp_path / "dev.env").write_text("SHARED=dev\nSPACED=dev\n")
+    (root / ".env").write_text("SHARED=repo\n")
+    result = _source(root)
+    assert result.returncode == 0, result.stderr
+    out = _out(result)
+    assert (out["QUOTED"], out["SPACED"], out["SHARED"]) == ("etc", "dev", "repo")
 
 
 def test_loader_drops_a_crlf_files_carriage_returns(tmp_path):
@@ -221,7 +247,7 @@ def test_loader_is_sourceable_from_a_subdirectory():
     assert "OK" in result.stdout
 
 
-def test_loader_succeeds_when_neither_env_file_exists():
+def test_loader_succeeds_when_no_env_file_exists():
     """Sourcing under `set -e` must not abort the caller."""
     result = subprocess.run(
         ["bash", "-c", f"set -euo pipefail; . {LOADER}; echo OK"],
