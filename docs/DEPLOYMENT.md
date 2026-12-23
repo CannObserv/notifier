@@ -259,6 +259,44 @@ Every `/api/v1/` request logs `request received` and `request completed`
 hung up, which is exactly when uvicorn skips its access line. Its fields, the
 phases and how to read them: [reference/request-timing.md](reference/request-timing.md).
 
+### The drift check (#223)
+
+Hourly, `notifier-drift.timer` runs the live release's `scripts/deploy_drift.py`
+and checks in to co-status as `co-notifier-drift` (CannObserv/status#217). It
+alerts when merged code has waited over 8 h undeployed, or when a unit or host
+config differs from the live release. `missing` means the check isn't reporting,
+not that notifier is down.
+
+```bash
+sudo journalctl -u notifier-drift -n 5      # "kind": the verdict; "checkin": 202
+sudo systemctl start notifier-drift.service # check now; an ok clears an alert
+
+# Prove the channels: one alert, cleared by the line above
+sudo systemd-run --wait --pipe -p DynamicUser=yes -p WorkingDirectory=/srv/notifier/live \
+  -p LoadCredential=status-checkin-key:/etc/notifier/status-checkin.key \
+  /srv/notifier/live/.venv/bin/python scripts/deploy_drift.py --test-alert
+```
+
+**The key**, `/etc/notifier/status-checkin.key` (`root:root 0400`), is a copy
+of the disk sensor's `/etc/cannobserv/disk-gc/checkin.key`, the `co-notifier`
+tenant's one key. Rotating it means replacing both.
+
+**To keep a lag on purpose, stop the timer and pause the monitor.** Either
+alone still pages: a stopped timer goes `missing` after 2.5 h, and a paused
+monitor still reports an `alert`.
+
+```bash
+monitor() { # <true|false>: the key goes in on stdin, never argv
+  sudo sh -c 'printf "X-API-Key: "; cat /etc/notifier/status-checkin.key' |
+    curl -fsS -X PATCH -H @- -H 'Content-Type: application/json' -d "{\"enabled\": $1}" \
+      http://status:9000/api/v1/monitors/01MAGP1KC5HK7T0KP0BGZFAX2B
+}
+sudo systemctl disable --now notifier-drift.timer && monitor false
+# Back on: a check-in first. Enabled before one, the monitor pages `missing`.
+sudo systemctl enable --now notifier-drift.timer
+sudo systemctl start notifier-drift.service && monitor true
+```
+
 ### OS patching (#113)
 
 Monthly and owner-approved, under the vendored `patching-hosts` skill and this

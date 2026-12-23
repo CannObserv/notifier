@@ -66,9 +66,10 @@ specific to notifier.
   `co-status` VM. This host's disk headroom sensor checks in there every ten
   minutes (#136, CannObserv/status#74), as monitor
   `co-notifier-disk-headroom` in tenant `co-notifier`, over the
-  `tag:notifier → tag:status:9000` rule. The check-in is host monitoring, not
-  an API path. The edge is in the policy below. It is also a **consumer**:
-  co-status sends its pages through `/dispatch` (#83), on **both ports**, over
+  `tag:notifier → tag:status:9000` rule, as does the hourly drift check
+  (#223). Both are host monitoring, not an API path. The edge is in the
+  policy below. It is also a **consumer**: co-status sends its pages through
+  `/dispatch` (#83), on **both ports**, over
   `tag:status → tag:notifier:9000,9001`. That edge dates from 2026-09-28, but
   went unrecorded until 2026-10-31 (see the note below the policy).
 
