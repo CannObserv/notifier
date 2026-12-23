@@ -41,8 +41,7 @@ between them.
 
 ## Cutting a release
 
-On a branch in a worktree, never the primary checkout both units serve, from
-a clean, current `main`, CI green. `main` takes changes only
+On a branch in a worktree, from a clean, current `main`, CI green. `main` takes changes only
 by a PR merged on GitHub (#207), so the release commit goes through one like
 any other change, and the tag follows the merge:
 
@@ -110,11 +109,11 @@ any other change, and the tag follows the merge:
    stayed local. `tests/ci/test_release_tags.py` fails any tag command in
    these runbooks that leaves out `-a`.
 
-8. **Confirm the run on `main` is green, then restart the services.** The
-   pull above made the release the deployed code; the restart serves it:
+8. **Deploy it,** from the primary checkout pulled in step 7. The deploy refuses
+   until the run on `main` is green:
 
    ```bash
-   sudo systemctl restart notifier notifier-dev
+   scripts/deploy.sh
    ```
 
 ## The gates

@@ -6,18 +6,19 @@ This script copies the stored ciphertext instead, so the URL is never
 decrypted, printed or pasted. Why that is sound, and what the refusals are:
 ``src/core/channels.py``.
 
-Usage (production — deliberate, opt-in)::
+Usage (production — deliberate, opt-in, from the live release)::
 
-    . scripts/load_env.sh
+    cd -P /srv/notifier/live && . scripts/load_env.sh
 
     # Rehearse first: every refusal fires, nothing is written
-    NOTIFIER_ALLOW_PROD_DB=1 uv run python scripts/copy_channels.py \\
+    NOTIFIER_ALLOW_PROD_DB=1 .venv/bin/python scripts/copy_channels.py \\
         --to-tenant <target id> --expect-name <target name> \\
         --channel <source channel id>=<new name> [--channel ...] --dry-run
 
     # Then the same command line without --dry-run
 
-For the dev database, swap the opt-in for ``DATABASE_URL="$DEV_DATABASE_URL"``.
+For the dev database, run it from a checkout with ``uv run python``, and swap
+the opt-in for ``DATABASE_URL="$DEV_DATABASE_URL"``.
 Copying a production channel into ``notifier_dev`` is a different operation
 and a dangerous one: see docs/COMMANDS.md, "Dev channels are sink channels by
 construction". It is not reachable here, because the source and target share

@@ -77,8 +77,8 @@ Per-module inventory: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 **Own VM since #43.** `notifier.exe.xyz` (exe.dev, `pdx`) runs this service and
 its PostgreSQL 16 cluster, nothing else — dev and production both. **`main`
-moves only by a merged PR** (#207); pulled into the primary checkout, it is the
-deployed code.
+moves only by a merged PR** (#207). Both units run releases under
+`/srv/notifier`, never a checkout: only `scripts/deploy.sh` changes them.
 
 | Service | Framework | Port | Managed by |
 |---|---|---|---|
@@ -112,10 +112,10 @@ Other tailnet nodes reach `http://notifier:9000` / `:9001`. **On this VM both
 
 | Situation | Action |
 |---|---|
-| PR merged | `git pull --ff-only` and `uv sync --locked` in the primary checkout, then `sudo systemctl restart notifier notifier-dev` — always both: one tree serves them. No start syncs since #223 |
-| Testing a worktree/branch | `sudo systemctl stop notifier-dev`, then `./scripts/dev_server.sh` |
+| PR merged | `git pull --ff-only`, then `scripts/deploy.sh`, in the primary checkout. Rollback: `scripts/deploy.sh <older sha12>` |
+| Testing a worktree/branch | `uv sync`, `sudo systemctl stop notifier-dev`, then `./scripts/dev_server.sh` |
 | Debugging live / dev | `sudo journalctl -u notifier -f` · `-u notifier-dev -f` |
-| After editing a unit in `deploy/` | **Never `sudo cp` before #223's cutover**: they run `/srv/notifier/{live,dev}`, which doesn't exist yet. The cutover installs them via `scripts/deploy.sh` |
+| After editing a unit in `deploy/` | Never `sudo cp`: the deploy installs it. Other files there are installed by hand |
 | After DB model changes | `scripts/deploy.sh` migrates dev, then live; hand-run alembic refuses production (#233) |
 | Which key was minted, revoked, or destroyed with its tenant | `journalctl -t notifier-keys` |
 
@@ -138,12 +138,13 @@ any database not ending `_test` or `_dev`, and its opt-in
 
 ## Environment Variables
 
-Two env files, loaded in order (later values override):
+Three env files, loaded in order (later values override):
 
 1. **`/etc/notifier/.env`** — production secrets (`DATABASE_URL`, `NOTIFIER_SECRET_KEY`); managed by hand on the VM, and survives repo resets and worktree switches. The only file `notifier.service` loads.
-2. **`.env`** (repo root, git-ignored) — dev/agent secrets (`GH_TOKEN`, `TEST_DATABASE_URL`, `DEV_DATABASE_URL`). Never commit. Production never reads it (#154).
+2. **`/etc/notifier/dev.env`** — `DEV_DATABASE_URL` alone, for `notifier-dev.service` and shells.
+3. **`.env`** (repo root, git-ignored) — dev/agent secrets (`GH_TOKEN`, `TEST_DATABASE_URL`). Never commit. No unit reads it (#154).
 
-For shell commands, source the loader, which **parses** both files and never
+For shell commands, source the loader, which **parses** the files and never
 sources them — sourcing runs a secrets file as shell code. From a worktree it
 reads the primary checkout's `.env`. It still exports every value:
 

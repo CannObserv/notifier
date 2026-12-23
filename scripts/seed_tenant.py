@@ -10,10 +10,10 @@ Usage (dev database — served by notifier-dev.service on :9001):
     DATABASE_URL="$DEV_DATABASE_URL" \
         uv run python scripts/seed_tenant.py <name> <label> [environment]
 
-Usage (production — deliberate, opt-in):
-    . scripts/load_env.sh
+Usage (production — deliberate, opt-in, from the live release):
+    cd -P /srv/notifier/live && . scripts/load_env.sh
     NOTIFIER_ALLOW_PROD_DB=1 \
-        uv run python scripts/seed_tenant.py <name> <label> [environment]
+        .venv/bin/python scripts/seed_tenant.py <name> <label> [environment]
 
 This script opens a connection through ``src.core.database``, so the guard in
 ``src/core/db_safety.py`` applies: seeding production requires the explicit

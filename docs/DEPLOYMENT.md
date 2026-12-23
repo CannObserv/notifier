@@ -5,16 +5,14 @@ PostgreSQL 16 cluster and nothing else. Consumers reach it over the
 `cannobserv.org.github` tailnet — see
 [reference/tailscale.md](reference/tailscale.md).
 
-## First-time setup
+Both units run a **release**: `/srv/notifier/live` and `/srv/notifier/dev` are
+links into `releases/<sha12>`, a root-owned, read-only build of one commit on
+`origin/main` with its own `.venv` (#223). Nothing done in a checkout reaches a
+unit until `scripts/deploy.sh` puts it there. That script is the
+deploying-releases core (gregoryfoster/skills#372), never edited here; this
+repo's half is `scripts/deploy_hooks.sh`.
 
-> **Moving to releases (#223).** `deploy/notifier*.service` now run
-> `/srv/notifier/live` and `/srv/notifier/dev`, which `scripts/deploy.sh`
-> builds; until the cutover in #223 none exists on this host, and the
-> installed units are still the checkout-era copies. **Don't `sudo cp` the
-> units below by hand before then:** they would find no release, and both
-> endpoints would go down. The cutover installs them, after the one-time
-> steps its design note names ([docs/plans/2026-12-18-releases-design.md](plans/2026-12-18-releases-design.md)),
-> and rewrites this section.
+## First-time setup
 
 ```bash
 # The exeuntu image already ships Python 3.12, uv, git — and, as of 2026-08,
@@ -34,13 +32,22 @@ git config --global user.email gregoryfoster@users.noreply.github.com
 
 sudo apt-get install -y postgresql-16 postgresql-client-16
 
-# Create the production env file
-sudo mkdir -p /etc/notifier
+# Settings and secrets: root's to write, the exedev group's to read. Both
+# units and the deploy run as exedev until #232.
+sudo install -d -o root -g exedev -m 750 /etc/notifier
+sudo install -o root -g exedev -m 640 /dev/null /etc/notifier/.env
 sudo tee /etc/notifier/.env > /dev/null <<'EOF'
 DATABASE_URL=postgresql+asyncpg://notifier:notifier@localhost:5432/notifier
 NOTIFIER_SECRET_KEY=<paste Fernet key here>
 EOF
-sudo chmod 640 /etc/notifier/.env
+# The dev DSN, that one name alone. The first deploy migrates notifier_dev
+# with it, and refuses without it.
+sudo install -o root -g exedev -m 640 /dev/null /etc/notifier/dev.env
+sudo tee /etc/notifier/dev.env > /dev/null <<'EOF'
+DEV_DATABASE_URL=postgresql+asyncpg://notifier:notifier@localhost:5432/notifier_dev
+EOF
+# The drift check's co-status key: root's alone, read through LoadCredential=.
+sudo install -o root -g root -m 400 /etc/cannobserv/disk-gc/checkin.key /etc/notifier/status-checkin.key
 
 # Provision Postgres
 sudo -u postgres psql -c "CREATE USER notifier WITH PASSWORD 'notifier';"
@@ -48,37 +55,17 @@ sudo -u postgres psql -c "CREATE DATABASE notifier OWNER notifier;"
 sudo -u postgres psql -c "CREATE DATABASE notifier_test OWNER notifier;"
 sudo -u postgres psql -c "CREATE DATABASE notifier_dev OWNER notifier;"
 
-# Point the dev endpoint at the dev database. This MUST exist before
-# notifier-dev is enabled below: the unit runs scripts/dev_server.sh, which
-# refuses to start without DEV_DATABASE_URL, and five such refusals trip
-# StartLimitBurst and leave the unit failed until `systemctl reset-failed`.
-# The repo .env is git-ignored; DEV_DATABASE_URL never belongs in
-# /etc/notifier/.env, which is the production file.
-cd /home/exedev/notifier
-grep -q '^DEV_DATABASE_URL=' .env 2>/dev/null || \
-  echo 'DEV_DATABASE_URL=postgresql+asyncpg://notifier:notifier@localhost:5432/notifier_dev' >> .env
+cd /home/exedev/notifier   # a clone of this repo, on a clean, current main
 
-# Install dependencies + apply migrations — both databases, since an
-# unmigrated notifier_dev also refuses to start (#23). alembic refuses a
-# production name without the opt-in (#233): this one-time run is deliberate.
-uv sync
-. scripts/load_env.sh
-NOTIFIER_ALLOW_PROD_DB=1 uv run alembic upgrade head
-DATABASE_URL="$DEV_DATABASE_URL" uv run alembic upgrade head
-
-# Install systemd units — production on :9000, dev endpoint on :9001.
-sudo cp deploy/notifier.service deploy/notifier-dev.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now notifier notifier-dev
-
-# Memory reservation for the production units (#74). This host is 3.8 GiB with
-# no swap and shares a kernel with agent sessions; see the section below.
+# Host configs: installed by hand, here and whenever one changes. A deploy and
+# the hourly drift check only compare them.
+# Memory reservation (#74): 3.8 GiB, no swap, a kernel shared with agent
+# sessions; see the section below.
 sudo cp deploy/99-notifier-memory.conf /etc/sysctl.d/
 sudo sysctl -p /etc/sysctl.d/99-notifier-memory.conf
 # Install earlyoom BEFORE copying its config. The other order leaves dpkg
 # asking whether to keep a modified conffile, which fails without a terminal
-# and aborts the install half-configured (found building co-status,
-# CannObserv/status#2).
+# and aborts the install half-configured (CannObserv/status#2).
 sudo apt-get install -y earlyoom
 sudo cp deploy/earlyoom.default /etc/default/earlyoom
 sudo systemctl enable earlyoom && sudo systemctl restart earlyoom
@@ -91,6 +78,11 @@ for f in system.slice.d/10-memory-protection.conf \
          postgresql@16-main.service.d/10-memory.conf; do
   sudo install -D -m 644 "deploy/$f" "/etc/systemd/system/$f"
 done
+
+# Keeps PID 1's lines in the journal across a reload (#145); co-image-base's
+# file, byte-identical (CannObserv/provisioner#62).
+sudo install -D -m 644 deploy/system.conf.d/zz-cannobserv-log-target.conf \
+     /etc/systemd/system.conf.d/zz-cannobserv-log-target.conf
 sudo systemctl daemon-reload
 
 # needrestart lists restarts, never performs them (#91). Takes effect at the
@@ -105,11 +97,15 @@ sudo install -D -m 644 deploy/needrestart.conf.d/notifier.conf \
 sudo install -D -m 644 deploy/apt-preferences.d/tailscale.pref \
      /etc/apt/preferences.d/tailscale.pref
 
-# Keeps PID 1's lines in the journal across a reload (#145); co-image-base's
-# file, byte-identical (CannObserv/provisioner#62).
-sudo install -D -m 644 deploy/system.conf.d/zz-cannobserv-log-target.conf \
-     /etc/systemd/system.conf.d/zz-cannobserv-log-target.conf
-sudo systemctl daemon-reload
+# The release root, root's alone, and the first deploy. It builds the release,
+# migrates both databases, switches both links and installs the units; it
+# starts nothing, since no unit is enabled yet. The deploy needs `sudo -n`.
+sudo install -d -o root -g root -m 755 /srv/notifier
+scripts/deploy.sh --no-restart
+sudo systemctl enable --now notifier notifier-dev
+scripts/deploy.sh --verify <sha12>   # the build it named: restarts and proves both
+# --no-restart skips the hooks' ENABLE_NEW, so the timer is enabled by hand.
+sudo systemctl enable --now notifier-drift.timer
 ```
 
 ## Production database opt-in
@@ -119,10 +115,10 @@ is what lets the live service open the production database past the guard in
 `src/core/db_safety.py`. **Set it per process, never in an env file:** the
 unit, the `migrate` hook's live run (#223), or a one-command prefix on a
 deliberate hand-run production operation (#233). `scripts/load_env.sh` loads
-`/etc/notifier/.env` — the unit's one secrets file — and the repo `.env` into
-the ordinary shells of humans and agents; a flag placed in either would be
-inherited by every one of them and would re-open the hole the guard closes
-(issue #22). The unit stopped loading the repo `.env` in #154: production
+`/etc/notifier/.env` — the unit's one secrets file — `/etc/notifier/dev.env`
+and the repo `.env` into the ordinary shells of humans and agents; a flag
+placed in any of them would be inherited by every one of those shells and
+would re-open the hole the guard closes (issue #22). The unit stopped loading the repo `.env` in #154: production
 needs none of its names.
 
 ## The dev endpoint (:9001)
@@ -161,13 +157,13 @@ sudo systemctl reset-failed notifier-dev && sudo systemctl start notifier-dev
 ```
 
 `:9001/health` names the build it serves: the dev release's `REVISION`,
-read by `src/core/revision.py` (#223). Until the cutover, the installed
-checkout-era unit still stamps `/run/notifier/build-id-dev` from git, which
-that module reads when there is no `REVISION`.
+read by `src/core/revision.py`, or `dev` for a server run by hand.
 
-To run a branch by hand, stop the unit first — it holds the port:
+To run a branch by hand, stop the unit first — it holds the port. The server
+runs its own tree's `.venv`, so a new worktree needs `uv sync`:
 
 ```bash
+uv sync
 sudo systemctl stop notifier-dev
 ./scripts/dev_server.sh          # foreground, --reload on
 sudo systemctl start notifier-dev
@@ -175,7 +171,7 @@ sudo systemctl start notifier-dev
 
 ## Environment variables
 
-The per-variable reference. The two-file model, and the trap that
+The per-variable reference. The three-file model, and the trap that
 `. scripts/load_env.sh` leaves `DATABASE_URL` pointing at **production**, are
 in the policy file instead — nearly every task needs those two facts and almost
 none needs this list.
@@ -187,11 +183,10 @@ Currently defined:
 - `DATABASE_URL` — PostgreSQL connection string (in `/etc/notifier/.env`)
 - `GH_TOKEN` — GitHub personal access token (in `.env`)
 - `TEST_DATABASE_URL` — PostgreSQL connection string for the test database `notifier_test` (in `.env`); `tests/conftest.py` pins `DATABASE_URL` to it for the whole session
-- `DEV_DATABASE_URL` — PostgreSQL connection string for the dev database `notifier_dev` (in `.env` for a hand-run server; in `/etc/notifier/dev.env`, that one name alone, for `notifier-dev.service` and the deploy's dev migration once #223 cuts over, since a release has no repo `.env`); `scripts/dev_server.sh` requires it
+- `DEV_DATABASE_URL` — PostgreSQL connection string for the dev database `notifier_dev` (in `/etc/notifier/dev.env`, that one name alone, since a release has no repo `.env`): read by `notifier-dev.service`, the deploy's dev migration and `scripts/load_env.sh`; `scripts/dev_server.sh` requires it
 - `NOTIFIER_DEV_RELOAD` — `0` disables uvicorn's reloader in `scripts/dev_server.sh`; set in `deploy/notifier-dev.service` only, defaults to on for a hand-run server
 - `DEV_TENANT_API_KEY` — API key for the `dev` tenant in `notifier_dev` (in `.env`); marked `development`. Production answers it **401**, since `notifier` holds no such row — the dev-key 403 is for a `development` key stored in production (#138)
 - `NOTIFIER_ALLOW_PROD_DB` — the production opt-in, and the one variable that must never reach an env file. Rule and reasoning: [Production database opt-in](#production-database-opt-in) above
-- `BUILD_ID` — (optional, until #223's cleanup) the checkout-era git stamp, which `/health` reports only when the tree has no `REVISION`; blank or unset both fall back to `"dev"`. The checkout-era units stamp `/run/notifier/build-id` and `build-id-dev` from `git rev-parse` at start; the release units (#223) stamp nothing, since a release carries its own `REVISION`
 - `NOTIFIER_APP_URL` — (optional) branding URL embedded in delivered notifications. Unset means **no link**, which is the default: six Apprise plugins render it as a clickable link, and Apprise's own fallback is the Apprise GitHub repo. Set it only to an address that actually resolves. **Read once at import**, so a change needs a service restart before it takes effect
 - `NOTIFIER_SECRET_KEY` — Fernet key for encrypting Apprise URLs at rest (in `/etc/notifier/.env`); `scripts/dev_server.sh` refuses to start without it, because a server that lacks it still answers `/ready` and fails only at the first dispatch; generate with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
 - `NOTIFIER_BIND_HOST` — **tests and diagnosis only.** Overrides the tailnet
@@ -211,12 +206,15 @@ Reserved, not set:
 ## Routine ops
 
 ```bash
-# After a PR merges (#207): pull the tree both units run, sync its venv,
-# restart both. Since #223 the launch scripts exec .venv/bin/uvicorn and never
-# `uv run`, so nothing syncs at start: a dependency change needs the sync.
-git -C /home/exedev/notifier pull --ff-only
-(cd /home/exedev/notifier && uv sync --locked)
-sudo systemctl restart notifier notifier-dev
+# After a PR merges (#207), in the primary checkout: build the release, migrate,
+# switch, install changed units, restart and verify; dev first, then live. The
+# pull updates the deploy script itself.
+git pull --ff-only
+scripts/deploy.sh               # origin/main, once its CI passed
+scripts/deploy.sh <sha12>       # an older build: a rollback
+scripts/deploy.sh --verify <sha12>   # restart and prove a build already live
+scripts/deploy.sh --skip-ci     # GitHub can't answer: an emergency, journaled
+journalctl -t notifier-deploy -n 20
 
 # Migrations: scripts/deploy.sh applies them, its migrate hook upgrading dev
 # then live from the release, the opt-in on live alone. alembic/env.py refuses
@@ -234,16 +232,22 @@ sudo journalctl -u notifier-dev -f
 journalctl -t notifier-keys
 ```
 
-Until #223's cutover, **don't** install the units in `deploy/` by hand: they
-run releases that don't exist yet (see the note under First-time setup).
-After it, `scripts/deploy.sh` installs every `notifier*` unit that differs.
+A deploy exits 0 when verified, 1 when it refused or switched back to a build
+that answers, and 4 when a target is left on one that doesn't: the message
+says what to run. It installs every `notifier*` unit that differs, so never
+`sudo cp` one. It only names a host config that differs, and a unit the
+release no longer has: both are yours to change.
 
-A clean restart logs no exit status: uvicorn, exec'd from the venv since
-#223, dies of the SIGTERM systemd sent, which systemd counts as success (#143;
-before, `uv run` reported it as exit 143, which the units listed as success). **Any `Main process exited` or
+**Don't put a branch on `notifier-dev` with `--target dev`.** It migrates
+`notifier_dev` to the branch's revision. A release from `main` without that
+migration can't read the revision, so the dev unit won't start on one. Serve a
+branch by hand instead ([above](#the-dev-endpoint-9001)).
+
+A clean restart logs no exit status: uvicorn dies of the SIGTERM systemd
+sent, which systemd counts as success (#143). **Any `Main process exited` or
 `Failed with result` line is real.** Under `Restart=always` an exit systemd did
 not ask for (earlyoom, a crash) logs `Scheduled restart job` and bumps
-`NRestarts`, until a sixth start inside `StartLimitIntervalSec` is refused and
+`NRestarts`, until an eleventh start inside `StartLimitIntervalSec` is refused and
 the unit parks failed.
 
 These are PID 1's lines, journaled only while
@@ -308,28 +312,24 @@ Its free-space floor is the disk GC's alert line: [reference/disk-gc.md](referen
 
 Moved to [reference/credential-audit.md](reference/credential-audit.md).
 
-### Worktrees here must not share this checkout's `.venv`
+### Worktrees here must not share the primary checkout's `.venv`
 
 `.skills/worktree_venv` is committed holding `none`, which stops
-`worktree-create.sh` symlinking this checkout's `.venv` into a new worktree.
-Provision the worktree's own with `uv sync` — sub-second against a warm cache.
+`worktree-create.sh` symlinking the primary checkout's `.venv` into a new
+worktree. Provision the worktree's own with `uv sync` — sub-second against a
+warm cache.
 
-The reason is the line directly above: the units run *this* working tree
-through `uv run`, so a shared `.venv` hands a worktree's test run an
-environment the live service may be concurrently reinstalling into. Until #83
-a sweep timer did that every 60 seconds; a restart still does. Two symptoms,
-neither of which looks like its cause: `uv run` restamps
-`importlib.metadata.version(...)` to *main's* version mid-run, and an `ExecStartPre=uv sync` prunes dependency groups it was not
-asked for — turning modules that `pytest.importorskip` at import time into
-**skips that still report green**.
+No unit uses that `.venv` since #223, but sharing it still breaks, both ways,
+because `uv sync` installs this project editable, as a path to one tree:
 
-It is committed rather than left untracked because the cost is asymmetric. On
-a clone no unit runs from — a laptop, CI — `none` costs one `uv sync` per
-worktree. On this VM rebuilt or re-cloned without it, the protection is
-silently absent and the failure reports success. The `using-git-worktrees`
-skill frames this as a property of one machine rather than of the repo, which
-is true; committing it trades a trivial cost on clones that do not need it for
-a silent one on the clone that does.
+- **A worktree tests the wrong code.** `.venv/bin/python -I` imports `src` from
+  the primary checkout. The `migrate` hook and `tests/test_alembic_env.py` run
+  python that way, so they'd report on `main`'s code, not the branch's.
+- **The primary runs the worktree's.** A `uv sync` in the worktree repoints the
+  shared venv at it (CannObserv/status#146).
+
+Neither one errors, so keep the knob, and keep it committed: a re-clone
+without it would lose the protection silently.
 
 ## Health checks
 
@@ -346,13 +346,13 @@ curl http://notifier:9000/health                 # any other tailnet node
 Both ports answer, and the payload says which one you reached:
 
 ```json
-{"status": "ok", "build": "4d949e8", "database": "notifier",     "environment": "production"}
-{"status": "ok", "build": "4d949e8", "database": "notifier_dev", "environment": "development"}
+{"status": "ok", "build": "e428fcea3e58", "database": "notifier",     "environment": "production"}
+{"status": "ok", "build": "e428fcea3e58", "database": "notifier_dev", "environment": "development"}
 ```
 
-**`build` is the same on both and always will be** — the two units serve one
-working tree, so a matching SHA confirms nothing about which port answered
-(#58). Read `environment`. `/health` reports it from the configured URL;
+**`build` doesn't say which port answered** (#58). Each unit runs its own
+release: a plain deploy moves both to the same one, and `--target` moves one
+alone. Read `environment`. `/health` reports it from the configured URL;
 `/ready` reports the database actually connected, via `current_database()`, so
 `/health` and `/ready` disagreeing means the running engine and `DATABASE_URL`
 have diverged — nothing else surfaces that.

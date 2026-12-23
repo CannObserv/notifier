@@ -25,6 +25,24 @@ The attestation's commands are in [COMMANDS.md](COMMANDS.md#shipping-the-local-g
   either it falls back silently and reports ~6 points low against the live
   `fail_under = 80`. `tests/ci/` asserts both, so a runner change fails loudly.
 
+## The tested-tree rule and the one gate
+
+**The tested-tree rule** (#163). On a push, `merge-check` runs
+`scripts/ci_tested.sh "$GITHUB_SHA"`, a verbatim copy of init-project-fastapi's
+asset, whose default gate is `merge-check`. A merge commit skips `test` and
+`migrations` when a pull_request run of `ci.yml` on its second parent passed
+with every job green (`merge-check` may also be skipped), and its `test` job's step `tested tree <sha>` names the merge
+commit's own tree. A base that moved under the PR, a direct push, or GitHub
+not answering runs in full. So does an attested PR's merge: its PR run skipped
+`test`, so it never counts.
+
+**One gate, by the deploy core's name** (#228). deploying-releases' core
+reads a push run three ways: `merge-check` passed and every other job skipped
+(a tested tree, its evidence read again), no job skipped (an ordinary pass), or
+a mix (partly skipped, never a pass). The name is fixed in the core, so the
+attestation read and the rule share the one job. The by-hand check is in
+[COMMANDS.md](COMMANDS.md#shipping-the-local-gate-attestation-182).
+
 ## Lint policy
 
 `[tool.ruff.lint] select` is the entire static-analysis surface between a
@@ -34,6 +52,13 @@ job runs the same two ruff commands (the `lint` job until #163). The hook's one 
 rather than analysing code (#126). A family dropped from that list stops
 checking without failing anything, so `tests/ci/test_lint_selectors.py`
 asserts the list by name.
+
+**That entry, `ruff-exclude-symlinks`,** runs on a commit that stages a symlink or a TOML file. A file symlink into
+`skills-vendor/` resolves locally and dangles in CI, so ruff passes here on
+exactly the commit that turns CI's ruff red on main (#45, #124); the script
+reads the git index instead and refuses it, naming the `extend-exclude` entry
+to add (#126). Stdlib only, no database, so it can run as a hook where pytest
+cannot; `tests/ci/test_ruff_exclude.py` runs it again in CI.
 
 **`ASYNC` (#66).** Every route handler in `src/api/routes/` is `async def`,
 sharing one event loop with the Apprise dispatch path. A blocking call in a

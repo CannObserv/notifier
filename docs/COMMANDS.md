@@ -9,26 +9,27 @@ uv sync
 
 ## Environment
 
-Two env files, loaded in order:
+Three env files, loaded in order, a later one winning:
 
 ```bash
 # Production secrets (DATABASE_URL, NOTIFIER_SECRET_KEY) — persistent, survives repo resets
 /etc/notifier/.env
 
-# Dev/agent secrets (GH_TOKEN, TEST_DATABASE_URL, DEV_DATABASE_URL) — repo root, git-ignored
+# DEV_DATABASE_URL alone
+/etc/notifier/dev.env
+
+# Dev/agent secrets (GH_TOKEN, TEST_DATABASE_URL) — repo root, git-ignored
 .env
 
-# Load both for shell commands. The loader parses them, never sources them;
-# from a linked worktree it reads the primary checkout's .env.
+# Load all three for shell commands. The loader parses them, never sources
+# them; from a linked worktree it reads the primary checkout's .env.
 . scripts/load_env.sh
 ```
 
-`notifier.service` loads `/etc/notifier/.env` alone, never the repo `.env`
-(#154). `scripts/dev_server.sh` sources the loader, then runs its own
-tree's `.venv` binaries, never `uv`, under a named allowlist, so no repo
-`.env` token reaches the server, by hand or under the unit (#158). Once #223
-cuts over, the unit's `DEV_DATABASE_URL` comes from `/etc/notifier/dev.env`
-instead, and a hand-run server needs a synced `.venv` (`uv sync`).
+No unit reads the repo `.env` (#154, #223). `scripts/dev_server.sh` sources the
+loader, then runs its own tree's `.venv` binaries, never `uv`, under a named
+allowlist, so no repo `.env` token reaches the server (#158). By hand, that
+`.venv` must be synced first (`uv sync`).
 
 **Loading these leaves `DATABASE_URL` pointing at production**, wrong for
 every hand-run process:
@@ -50,7 +51,11 @@ env file — every process that sources the file would inherit it.
 The notifier service runs via systemd. **Always use systemctl** — never start uvicorn manually on port 9000.
 
 ```bash
-# Restart after code changes (migrations are NOT auto-run)
+# Serve merged code: a deploy, from the primary checkout. A restart alone
+# starts the same release again.
+git pull --ff-only && scripts/deploy.sh
+
+# Restart, e.g. after editing /etc/notifier/.env
 sudo systemctl restart notifier
 
 # Check status
@@ -58,10 +63,11 @@ sudo systemctl status notifier
 
 # Follow logs
 sudo journalctl -u notifier -f
-
-# Reload systemd after editing either unit in deploy/
-sudo systemctl daemon-reload && sudo systemctl restart notifier notifier-dev
 ```
+
+A unit edited in `deploy/` is installed by the deploy that ships it. Rollback,
+exit codes and what a deploy leaves to you:
+[DEPLOYMENT.md § Routine ops](DEPLOYMENT.md#routine-ops).
 
 The dev endpoint on 9001 is a second unit, `notifier-dev.service`, serving
 `notifier_dev`. It is the base URL consumers point their non-production
@@ -110,7 +116,9 @@ First-time setup of the dev database:
 
 ```bash
 sudo -u postgres psql -c "CREATE DATABASE notifier_dev OWNER notifier;"
-echo 'DEV_DATABASE_URL=postgresql+asyncpg://notifier:PASSWORD@localhost:5432/notifier_dev' >> .env
+sudo install -o root -g exedev -m 640 /dev/null /etc/notifier/dev.env
+echo 'DEV_DATABASE_URL=postgresql+asyncpg://notifier:PASSWORD@localhost:5432/notifier_dev' |
+  sudo tee /etc/notifier/dev.env >/dev/null
 DATABASE_URL="$DEV_DATABASE_URL" uv run alembic upgrade head
 ```
 
@@ -145,6 +153,7 @@ a plain `git commit` enforces them locally too:
 uv run pre-commit install              # one-time, per clone
 uv run pre-commit run --all-files      # run every hook over the whole repo
 git commit --no-verify                 # escape hatch — gates still fail at ship time
+uv run python scripts/check_ruff_exclude.py   # the third hook: exit 1 names each unexcluded link (CI.md)
 ```
 
 The hooks shell out to `uv run ruff`, so they use the exact ruff pinned in
@@ -165,12 +174,12 @@ on GitHub, and its ruleset refuses a direct push. A ship is two passes
 1. **The PR pass.** From the branch, shipping-work gates and pushes it
    (`push.sh`, below) and opens the PR with `gh pr create`. Nothing merges
    locally.
-2. **The post-merge pass,** once the PR shows merged. In the primary checkout,
-   which both units serve:
+2. **The post-merge pass,** once the PR shows merged. In the primary checkout
+   (`.skills/deploy_command` names the deploy):
 
    ```bash
    git switch main && git pull --ff-only
-   sudo systemctl restart notifier notifier-dev
+   scripts/deploy.sh
    ```
 
 `.skills/pr_merge` is committed `on-green`, so one "ship it" covers both
@@ -220,20 +229,9 @@ bot's PR or a fork's.
 `gate/local` is trust, not proof: anyone with push access can post it, so it is
 never a required status on its own.
 
-**The tested-tree rule** (#163). On a push, `merge-check` runs
-`scripts/ci_tested.sh "$GITHUB_SHA"`, a verbatim copy of init-project-fastapi's
-asset, whose default gate is `merge-check`. A merge commit skips `test` and
-`migrations` when a pull_request run of `ci.yml` on its second parent passed
-with every job green (`merge-check` may also be skipped), and its `test` job's step `tested tree <sha>` names the merge
-commit's own tree. A base that moved under the PR, a direct push, or GitHub
-not answering runs in full. So does an attested PR's merge: its PR run skipped
-`test`, so it never counts.
-
-**One gate, by the deploy core's name** (#228). deploying-releases' core
-reads a push run three ways: `merge-check` passed and every other job skipped
-(a tested tree, its evidence read again), no job skipped (an ordinary pass), or
-a mix (partly skipped, never a pass). The name is fixed in the core, so the
-attestation read and the rule share the one job. Ask the same question by hand:
+**The tested-tree rule and the one gate** (#163, #228) are in
+[CI.md](CI.md#the-tested-tree-rule-and-the-one-gate). Ask whether a commit's
+tree was tested, by hand:
 
 ```bash
 CI_TESTED_TOKEN=$GH_TOKEN scripts/ci_tested.sh --repo CannObserv/notifier <sha>
@@ -242,19 +240,6 @@ CI_TESTED_TOKEN=$GH_TOKEN scripts/ci_tested.sh --repo CannObserv/notifier <sha>
 
 Turn it off by committing `off` to the knob: CI then runs in full on every
 commit, and `push.sh` pushes without gating.
-
-A third hook, `ruff-exclude-symlinks`, runs `scripts/check_ruff_exclude.py`
-on a commit that stages a symlink or a TOML file. A file symlink into
-`skills-vendor/` resolves locally and dangles in CI, so ruff passes here on
-exactly the commit that turns CI's ruff red on main (#45, #124); the script
-reads the git index instead and refuses it, naming the `extend-exclude` entry
-to add (#126). Stdlib only, no database, so it can run as a hook where pytest
-cannot; `tests/ci/test_ruff_exclude.py` runs it again in CI:
-
-```bash
-uv run python scripts/check_ruff_exclude.py   # exit 1 names each unexcluded link
-```
-
 
 ## Generating a Fernet key
 
@@ -308,6 +293,19 @@ cd clients/python && uv run pytest -m integration
 
 Skips with a message if `TEST_DATABASE_URL` is unset.
 
+## Running a credential script
+
+The sections below run scripts that write credentials. **Against production,
+run them from the live release**, so the code that writes is the code
+production runs, and the repo `.env`'s tokens stay out of the shell:
+
+```bash
+cd -P /srv/notifier/live && . scripts/load_env.sh   # -P: a deploy can't switch it under you
+NOTIFIER_ALLOW_PROD_DB=1 .venv/bin/python scripts/rotate_key.py --tenant-id <id> --list
+```
+
+Against `notifier_dev`, run them from a checkout with `uv run`, as shown.
+
 ## Generating a tenant + API key (until admin UI exists)
 
 Use `scripts/seed_tenant.py`. The third argument marks which deployment the
@@ -319,15 +317,15 @@ finding 3). A key minted below, in `notifier_dev`, never gets that far against
 `:9000`: production has no such row, so it answers **401** (#138).
 
 ```bash
-. scripts/load_env.sh
-
 # Dev tenant, on the dev database (served by notifier-dev.service on :9001)
+. scripts/load_env.sh
 DATABASE_URL="$DEV_DATABASE_URL" \
   uv run python scripts/seed_tenant.py acme acme-dev development
 
 # Production tenant — deliberate, opt-in, on the command line only
+cd -P /srv/notifier/live && . scripts/load_env.sh
 NOTIFIER_ALLOW_PROD_DB=1 \
-  uv run python scripts/seed_tenant.py acme acme-prod production
+  .venv/bin/python scripts/seed_tenant.py acme acme-prod production
 ```
 
 Prints `tenant_id`, `key_id`, `raw_key`, and `environment`. **The raw key is
@@ -390,10 +388,10 @@ so re-creating the channel through `POST /channels` would mean somebody
 handling the secret.
 
 ```bash
-. scripts/load_env.sh
+cd -P /srv/notifier/live && . scripts/load_env.sh
 
 # Rehearse: every refusal fires, nothing is written
-NOTIFIER_ALLOW_PROD_DB=1 uv run python scripts/copy_channels.py \
+NOTIFIER_ALLOW_PROD_DB=1 .venv/bin/python scripts/copy_channels.py \
   --to-tenant <target id> --expect-name <target name> \
   --channel <source channel id>=<new name> \
   --channel <source channel id>=<new name> \
@@ -432,8 +430,9 @@ DATABASE_URL="$DEV_DATABASE_URL" \
   uv run python scripts/rotate_key.py --tenant-id <id> --new-label backup
 
 # Rotate: mint the replacement and delete the old key in ONE transaction
+cd -P /srv/notifier/live && . scripts/load_env.sh
 NOTIFIER_ALLOW_PROD_DB=1 \
-  uv run python scripts/rotate_key.py \
+  .venv/bin/python scripts/rotate_key.py \
     --tenant-id <id> --new-label <new-label> --revoke <old-key-id> \
     --verify "http://$(tailscale ip -4):9000" --verify-old <old-raw-key>
 ```
@@ -506,14 +505,16 @@ exists to retire, still live for the larger operation.
 DATABASE_URL="$DEV_DATABASE_URL" \
   uv run python scripts/delete_tenant.py --tenant-id <id> --dry-run
 
-# Then do it, naming the tenant you believe that id belongs to
-NOTIFIER_ALLOW_PROD_DB=1 \
-  uv run python scripts/delete_tenant.py --tenant-id <id> --expect-name <name>
-
 # Unattended, and its own rehearsal — the same command line plus one flag
 DATABASE_URL="$DEV_DATABASE_URL" \
   uv run python scripts/delete_tenant.py --tenant-id <id> \
     --expect-name <name> --yes --dry-run
+
+# On production, naming the tenant you believe that id belongs to. Rehearse
+# with --dry-run first.
+cd -P /srv/notifier/live && . scripts/load_env.sh
+NOTIFIER_ALLOW_PROD_DB=1 \
+  .venv/bin/python scripts/delete_tenant.py --tenant-id <id> --expect-name <name>
 ```
 
 | Flag | What it does |

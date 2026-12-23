@@ -26,10 +26,10 @@ Usage (dev database — served by notifier-dev.service on :9001)::
         uv run python scripts/delete_tenant.py --tenant-id <id> \\
             --expect-name <name>
 
-Usage (production — deliberate, opt-in)::
+Usage (production — deliberate, opt-in, from the live release)::
 
-    . scripts/load_env.sh
-    NOTIFIER_ALLOW_PROD_DB=1 uv run python scripts/delete_tenant.py …
+    cd -P /srv/notifier/live && . scripts/load_env.sh
+    NOTIFIER_ALLOW_PROD_DB=1 .venv/bin/python scripts/delete_tenant.py …
 
 The connection is opened through ``src.core.database``, so the guard in
 ``src/core/db_safety.py`` applies unchanged: production requires the opt-in
