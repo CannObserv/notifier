@@ -36,11 +36,13 @@ if [[ -z "${DEV_DATABASE_URL:-}" ]]; then
 dev_server: DEV_DATABASE_URL is not set.
 
 The dev server must not share the production database. Create a dev database
-and point DEV_DATABASE_URL at it: notifier-dev.service reads it from
-/etc/notifier/dev.env, a hand-run server from the repo .env (git-ignored):
+and point DEV_DATABASE_URL at it in /etc/notifier/dev.env, which
+notifier-dev.service and scripts/load_env.sh both read:
 
   createdb notifier_dev
-  echo 'DEV_DATABASE_URL=postgresql+asyncpg://USER@localhost/notifier_dev' >> .env
+  sudo install -m 640 -o root -g exedev /dev/null /etc/notifier/dev.env
+  echo 'DEV_DATABASE_URL=postgresql+asyncpg://USER@localhost/notifier_dev' |
+    sudo tee /etc/notifier/dev.env >/dev/null
   DATABASE_URL="$DEV_DATABASE_URL" uv run alembic upgrade head
 
 The name must end in _test or _dev; see src/core/db_safety.py.
@@ -50,8 +52,8 @@ fi
 
 # load_env.sh skips an unreadable /etc/notifier/.env silently — its parser
 # returns early on `[ -r … ] || return 0`. Without this check the server
-# starts, answers /ready with db:true (the database URL comes from the repo
-# .env), and then fails on the first channel decrypt: a health check
+# starts, answers /ready with db:true (the database URL comes from
+# dev.env), and then fails on the first channel decrypt: a health check
 # reporting green while the one thing the service exists to do is broken.
 if [[ -z "${NOTIFIER_SECRET_KEY:-}" ]]; then
   cat >&2 <<'MSG'
@@ -70,7 +72,7 @@ fi
 export DATABASE_URL="$DEV_DATABASE_URL"
 
 # Every venv call below gets a named environment, never this shell's (#158).
-# The loader exports every name in both env files — the GH_TOKEN* set,
+# The loader exports every name in its env files — the GH_TOKEN* set,
 # ANTHROPIC_API_KEY, EXE_API_TOKEN, DEV_TENANT_API_KEY — and a by-hand run
 # inherits whatever its shell already sourced. An allowlist covers both
 # sources; a denylist would leak the next token added to the repo .env.
@@ -78,15 +80,14 @@ export DATABASE_URL="$DEV_DATABASE_URL"
 # The script's own knobs (DEV_DATABASE_URL, NOTIFIER_DEV_RELOAD,
 # NOTIFIER_BIND_HOST, ...) are read above and below, never by the child, so
 # they stay here. What the child reads: DATABASE_URL (engine, alembic),
-# NOTIFIER_SECRET_KEY (crypto), BUILD_ID (/health, until #223's cleanup: a
-# release reads REVISION), NOTIFIER_APP_URL (dispatcher), NOTIFIER_AUDIT_SOCKET
-# (main.py's audit logging). The rest is the interpreter's. No uv runs since
-# #223, so no UV_* name is passed. A host that needs one more (a proxy, a CA
-# bundle) adds it to this list.
+# NOTIFIER_SECRET_KEY (crypto), NOTIFIER_APP_URL (dispatcher),
+# NOTIFIER_AUDIT_SOCKET (main.py's audit logging). The rest is the
+# interpreter's. No uv runs since #223, so no UV_* name is passed. A host that
+# needs one more (a proxy, a CA bundle) adds it to this list.
 clean_env=(PYTHONDONTWRITEBYTECODE=1)
 for name in PATH HOME USER LOGNAME LANG LC_ALL LC_CTYPE TZ \
   XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME \
-  DATABASE_URL NOTIFIER_SECRET_KEY BUILD_ID NOTIFIER_APP_URL NOTIFIER_AUDIT_SOCKET; do
+  DATABASE_URL NOTIFIER_SECRET_KEY NOTIFIER_APP_URL NOTIFIER_AUDIT_SOCKET; do
   if [[ -n "${!name+set}" ]]; then
     clean_env+=("$name=${!name}")
   fi

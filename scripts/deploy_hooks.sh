@@ -60,10 +60,10 @@ HOST_CONFIGS=(
   "system.conf.d/zz-cannobserv-log-target.conf=/etc/systemd/system.conf.d/zz-cannobserv-log-target.conf"
 )
 DERIVED_CONFIGS=()
-# Started once the deploy that installs it verifies: right for a new host. A
-# deploy enables only units it installs, so this host's timer, installed at the
-# cutover before its monitor existed, was enabled by hand (#223 step 9), and a
-# timer the operator disables stays off.
+# Started once the deploy that installs it verifies, and only by that deploy, so
+# a timer the operator disables stays off. A new host's first deploy is
+# --no-restart, which skips this: first-time setup enables the timer by hand
+# (docs/DEPLOYMENT.md), as #223 step 9 did here.
 ENABLE_NEW=("notifier-drift.timer")
 # ~119M a release on a 20G disk at 64%: three, besides the builds live and dev
 # link and the ones a deploy replaced, which is always the rollback target.

@@ -68,8 +68,9 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.sha }}
-  # Supersede PR runs; never cancel a run on main. On this single-VM setup
-  # main is the deployed code, so cancelling costs that commit its only signal.
+  # Supersede PR runs; never cancel a run on main: scripts/deploy.sh
+  # deploys a commit only once its push run is green (#223), so a cancelled
+  # run would leave that commit refused.
   # A group holds one pending run, and cancel-in-progress: false never
   # protects that one: a third arrival replaces it (#194). So a PR groups by
   # branch (head_ref, set only on PRs) and everything on main by SHA, where

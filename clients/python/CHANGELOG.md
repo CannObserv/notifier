@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- The docstrings of `HealthResponse` and the generated `/health` endpoint no longer say that both endpoints always report the same `build`. Each runs its own release, so the builds are usually the same but can differ. The advice is unchanged: assert on `environment`, never `build` (CannObserv/notifier#223).
+
+### Unchanged
+- The public API, every generated signature and field, and all behaviour.
+
 ## 0.5.0 — 2026-12-04
 
 Every method now raises a `NotifierError` for an answer it can't return as a success: any status outside 2xx, a 3xx included, and, as the new `MalformedResponse`, a 2xx it can't parse. Until now only a status of 400 or more was an error. A 3xx came back as a success, and an unparseable 2xx escaped as whatever the parser raised. No retry behaviour moves. A MINOR because the `except` clause that catches some of these moves (CannObserv/notifier#198).
