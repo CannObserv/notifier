@@ -13,7 +13,7 @@ dependencies = [
     # is the tested version. fastapi caps no starlette version, so a 2.0 PR
     # resolves on its own. The cap couples the other way: a fastapi that needs
     # starlette >=2 gets no Dependabot PR at all until this line moves.
-    "starlette>=1.10.0,<2",
+    "starlette>=1.11.2,<2",
     # Every model in src/api/schemas/ imports it. Arrived transitively via
     # fastapi (>=2.9.0) until #32 — a floor for our own code set by someone
     # else's packaging.
