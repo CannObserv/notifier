@@ -1,0 +1,20 @@
+# deploy/notifier-backup.timer — the database backup, nightly (#245).
+# Installed by the deploy, and enabled once by hand after the first run
+# succeeds (docs/RECOVERY.md), so it is not in ENABLE_NEW. co-status's
+# co-notifier-backup expects a check-in every 24 h, with 2 h of grace: the
+# jitter plus the unit's one-hour timeout.
+[Unit]
+Description=notifier: nightly database dump to GCS
+
+[Timer]
+Unit=notifier-backup.service
+# Clear of the patch windows and the callers' quiet ranges
+# (.skills/patching-hosts), and of the disk GC (about 05:20-05:40).
+# Persistent=true runs a night the VM was down for once it is back.
+OnCalendar=*-*-* 06:17:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

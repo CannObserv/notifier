@@ -31,7 +31,8 @@ Four things are deliberate and easy to get wrong:
   victim rather than the cause, and on a process the killer will not pick it
   *stalls* instead of killing. The cap belongs on the
   [SocratiCode pre-install](../SOCRATICODE.md#both-servers-are-pinned-not-installed-at-launch)
-  — a deliberate one-off run — never on the always-on service.
+  — a deliberate one-off run — never on the always-on service. The nightly
+  backup, a oneshot, carries one too: `MemoryMax=256M`, measured 64 MiB (#245).
 - **Every slice above a floor grants it, exactly.** Without the grant the
   floor is inert, and nothing that reads the unit says so — below.
 - **`-500`, never `-1000`.** Unkillable turns a leak in the service into a

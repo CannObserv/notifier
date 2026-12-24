@@ -29,5 +29,6 @@ docs/ARCHITECTURE.md: Project Layout (src/api/, src/core/, alembic/versions/, te
 docs/COMMANDS.md: the runnable command and its flags (scripts/), and the section that command belongs to
 docs/reference/scripts.md: the script's entry in the per-script inventory — what it is responsible for (scripts/)
 docs/DEPLOYMENT.md: unit install, routine ops and the environment-variable reference (deploy/, alembic/versions/)
+docs/RECOVERY.md: the backup's properties, setup steps and restore commands (src/core/, deploy/, scripts/)
 docs/RELEASING.md: the version sites and the gates holding them in lockstep (pyproject.toml, uv.lock, CHANGELOG.md)
 docs/SKILLS.md: the Skills Inventory, the vendor pins, and the .skills/ policy it records (skills/, skills-vendor/, .skills/)
