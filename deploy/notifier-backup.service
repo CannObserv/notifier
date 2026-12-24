@@ -1,0 +1,72 @@
+# deploy/notifier-backup.service — the nightly database dump to GCS (#245).
+# Started by notifier-backup.timer. scripts/deploy.sh installs both and enables
+# neither: the first run is by hand (docs/RECOVERY.md). src/core/backup.py has
+# the job's rules. Ported from CannObserv/archiver's and CannObserv/watcher's.
+#
+# Not bound to notifier.service: a stopped API still has a database worth
+# shipping.
+[Unit]
+Description=notifier: nightly database dump to GCS, create-only
+Documentation=https://github.com/CannObserv/notifier/blob/main/docs/RECOVERY.md
+# After PostgreSQL, so a catch-up run at boot (Persistent=true) does not race
+# it. co-status is reached by its tailnet name.
+Wants=network-online.target
+After=network-online.target postgresql.service tailscaled.service
+
+[Service]
+Type=oneshot
+# A user that exists only while the job runs. PostgreSQL knows it as the role
+# of the same name, which can read and nothing else
+# (scripts/setup-backup-role.sql), by peer auth over the local socket: the job
+# holds no database credential at all.
+DynamicUser=yes
+User=notifier_backup
+WorkingDirectory=/srv/notifier/live
+# The release WorkingDirectory= resolved, never python through live
+# (gregoryfoster/skills#649).
+ExecStart=/bin/sh -c 'exec "$$(pwd -P)/.venv/bin/$$0" "$$@"' python -m src.core.backup --database notifier
+SyslogIdentifier=%N
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+Environment=NOTIFIER_BACKUP_BUCKET=co-gcs-notifier-backup
+# co-status's co-notifier-backup, tenant co-notifier (CannObserv/status#223).
+# Not a secret.
+Environment=NOTIFIER_BACKUP_MONITOR_ID=01MAMPEY264YH8XMDDWM6NECCQ
+
+# Both keys as credentials: systemd reads each root-only file and gives the run
+# a private copy, gone when it exits. No fallback for the GCS key: without it
+# the start fails (243/CREDENTIALS). The check-in key is the co-notifier
+# tenant's one key, the drift check's too, and a missing one costs the check-in,
+# never the backup.
+LoadCredential=gcs:/etc/notifier/co-notifier-backup.json
+LoadCredential=status-checkin-key:/etc/notifier/status-checkin.key
+SetCredential=status-checkin-key:\n
+# The SDK takes a path: the private copy's. The job refuses any other.
+Environment=GOOGLE_APPLICATION_CREDENTIALS=%d/gcs
+
+# No EnvironmentFile=: /etc/notifier/.env holds the database password and the
+# Fernet key, and the dump must not travel with the key that opens it.
+
+# The dump is written to the private /tmp. No capability, and everything else
+# read-only or hidden.
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+# The PostgreSQL socket, and IP for GCS and co-status.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+# 3.8 GiB and no swap, shared with the API (docs/reference/memory-reservation.md):
+# a run that grows is what must die. The rule against a cap is for the
+# always-on service. A run killed by it sends no alert; the monitor's silence is.
+MemoryMax=256M
+
+# Generous for 10 MB, and short enough that a wedged run is a failed unit. The
+# job's own deadline (3300 s) fires first, so it still sends its alert. No
+# Restart=: the next night is the retry.
+TimeoutStartSec=3600

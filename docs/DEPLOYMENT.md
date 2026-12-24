@@ -106,6 +106,7 @@ sudo systemctl enable --now notifier notifier-dev
 scripts/deploy.sh --verify <sha12>   # the build it named: restarts and proves both
 # --no-restart skips the hooks' ENABLE_NEW, so the timer is enabled by hand.
 sudo systemctl enable --now notifier-drift.timer
+# The backup's timer too, after RECOVERY.md's own setup.
 ```
 
 ## Production database opt-in
@@ -300,6 +301,11 @@ sudo systemctl disable --now notifier-drift.timer && monitor false
 sudo systemctl enable --now notifier-drift.timer
 sudo systemctl start notifier-drift.service && monitor true
 ```
+
+### Backup and restore (#245)
+
+Nightly to GCS, by `notifier-backup.timer`. Setup, the restore, and where the
+Fernet key is held: [RECOVERY.md](RECOVERY.md).
 
 ### OS patching (#113)
 
