@@ -5,7 +5,7 @@ description = "Multi-tenant notifications service: Apprise-backed dispatcher wit
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.168.0,<0.169",
+    "fastapi>=0.168.4,<0.169",
     # The ASGI framework under fastapi. Declared so Dependabot proposes its
     # bumps as their own PRs: undeclared, 1.7.0 -> 1.10.0 reached the lock only
     # because #144 went looking (#196). src/api/timing.py has imported it
@@ -36,6 +36,9 @@ dependencies = [
     "cryptography>=51.0.1,<52",
     "mistune>=3.4.0,<4",
     "referencing>=0.37.0,<0.38",
+    # The nightly backup and its restore, src/core/backup.py and restore.py
+    # (#245). Runtime, not dev: a release syncs without the dev group.
+    "google-cloud-storage>=3.18.2,<4",
 ]
 
 [dependency-groups]
@@ -55,8 +58,8 @@ dev = [
     "packaging>=26.4,<27",
     # tests/ci/ parses .github/workflows/*.yml. Available transitively via
     # pre-commit, but declared here because the tests import it directly.
-    "pyyaml>=6.0.4,<7",
-    "ruff>=0.17.7,<0.18",
+    "pyyaml>=6.0.5,<7",
+    "ruff>=0.17.8,<0.18",
 ]
 
 [tool.pytest.ini_options]
