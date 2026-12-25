@@ -36,6 +36,9 @@ dependencies = [
     "cryptography>=51.0.1,<52",
     "mistune>=3.4.0,<4",
     "referencing>=0.37.0,<0.38",
+    # The nightly backup and its restore, src/core/backup.py and restore.py
+    # (#245). Runtime, not dev: a release syncs without the dev group.
+    "google-cloud-storage>=3.18.2,<4",
 ]
 
 [dependency-groups]

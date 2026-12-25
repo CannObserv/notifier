@@ -38,6 +38,11 @@ if not TEST_DATABASE_URL:
 # that reads it directly (issue #22; archiver hit this as archiver#157).
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
+# The backup's settings, whatever the shell holds (#245): a test run must never
+# check in to the real monitor, where a stray ``ok`` hides a backup that stopped.
+for _name in ("BACKUP_BUCKET", "BACKUP_PREFIX", "BACKUP_MONITOR_ID", "STATUS_URL"):
+    os.environ.pop(f"NOTIFIER_{_name}", None)
+
 # Ensure crypto has a key in test env even when /etc/notifier/.env is not loaded.
 os.environ.setdefault("NOTIFIER_SECRET_KEY", Fernet.generate_key().decode())
 
