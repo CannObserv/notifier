@@ -6,19 +6,22 @@ A malformed line is never skipped: it makes the host report-only, so a run
 the owner planned is refused at the gate rather than at commit time. The
 vendored reader is the only honest parse, so this runs it.
 
-Every database the cluster holds must be named, or the recovery point would
-not cover it; the live check reads the cluster itself, with the probe's rule,
-so a new database fails here rather than as a report-only host on the day of
-a run. And the health checks must assert each port's own environment and
-database, never ``build`` (#58).
+Every database the cluster holds must be captured, or excepted by a line whose
+review date hasn't passed; the live check reads the cluster itself, with the
+probe's rule, so a new database fails here rather than as a finding on the day
+of a run. The nightly backup stands in for the dump (#245). And the health
+checks must assert each port's own environment and database, never ``build``
+(#58).
 
 The reader lives in the submodule, which CI checks out uninitialized, so
-these skip there; the cluster check runs on this host alone.
+these skip there; the cluster check runs on this host alone. An exception past
+its date is a finding, so the suite goes red here then: review the line.
 """
 
 import asyncio
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -28,6 +31,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
+
+from tests.deploy.systemd_units import seconds, values
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 KNOB = REPO_ROOT / ".skills" / "patching-hosts"
@@ -47,7 +52,14 @@ PORTS = {
     9000: ("production", "notifier"),
     9001: ("development", "notifier_dev"),
 }
-DATABASES = {"notifier", "notifier_dev", "notifier_test"}
+#: What the recovery point captures, and what the owner decided on 2026-12-23
+#: may go unrecovered (#245).
+CAPTURED = {"notifier"}
+EXCEPTED = {"notifier_dev", "notifier_test"}
+CLUSTER = "postgresql@16-main"
+DEPLOY = REPO_ROOT / "deploy"
+BACKUP_SERVICE = DEPLOY / "notifier-backup.service"
+BACKUP_TIMER = DEPLOY / "notifier-backup.timer"
 
 
 def _resolve(config: Path) -> dict:
@@ -93,6 +105,24 @@ async def _cluster_databases(url: str) -> set[str]:
     return names
 
 
+def _captured(knob: dict) -> set[str]:
+    return {db for d in knob["datastore"] for db in d["databases"]}
+
+
+def _excepted(knob: dict, kind: str) -> set[str]:
+    """What the knob's unexpired ``<kind>:`` exceptions name."""
+    return {
+        e["what"].removeprefix(f"{kind}:")
+        for e in knob["exception"]
+        if e["what"].startswith(f"{kind}:") and not e["expired"]
+    }
+
+
+def _minutes(clock: str) -> int:
+    hours, minutes = clock.split(":")
+    return int(hours) * 60 + int(minutes)
+
+
 @pytest.fixture(scope="module")
 def knob() -> dict:
     return _resolve(KNOB)
@@ -118,18 +148,65 @@ def test_knob_is_a_scheduled_production_host(knob: dict) -> None:
     assert knob["window"]
 
 
-def test_every_database_is_captured(knob: dict) -> None:
-    named = {db for d in knob["datastore"] for db in d["databases"]}
-    assert named == DATABASES
+def test_every_database_is_captured_or_excepted(knob: dict) -> None:
+    assert _captured(knob) == CAPTURED
+    assert _excepted(knob, "database") == EXCEPTED
+
+
+def test_an_expired_exception_covers_nothing(tmp_path: Path) -> None:
+    """The control: a passed review date must not read as cover."""
+    lapsed = tmp_path / "patching-hosts"
+    lapsed.write_text(
+        re.sub(
+            r"^(exception database:\S+) \S+", r"\1 2026-01-01", KNOB.read_text(), flags=re.MULTILINE
+        )
+    )
+    resolved = _resolve(lapsed)
+    assert {e["what"] for e in resolved["exception"]} >= {f"database:{db}" for db in EXCEPTED}
+    assert _excepted(resolved, "database") == set()
 
 
 @pytest.mark.skipif(socket.gethostname() != HOST, reason=f"reads {HOST}'s live cluster")
 def test_knob_names_every_database_the_cluster_holds(knob: dict) -> None:
     """The live cluster, not the constant above: CI's service database has
     other names, so this runs on this host alone."""
-    named = {db for d in knob["datastore"] for db in d["databases"]}
     live = asyncio.run(_cluster_databases(os.environ["TEST_DATABASE_URL"]))
-    assert live == named
+    assert live == _captured(knob) | _excepted(knob, "database")
+
+
+def test_the_nightly_backup_is_the_recovery_point(knob: dict) -> None:
+    """Without the line, a run dumps ``notifier`` again and waits for the owner
+    to copy it off. Its ``object=`` pattern is held to the job's real log line
+    by ``tests/core/test_backup.py``, which runs in CI too."""
+    (line,) = knob["backup"]
+    assert line["unit"] == BACKUP_SERVICE.name
+    assert line["datastores"] == [CLUSTER]
+    assert line["object"]
+
+
+def test_no_step_can_overlap_a_backup_run(knob: dict) -> None:
+    """From the timer's first start to the unit's timeout after its last. A
+    hung run's alert, near the end of that, is dispatched through this host."""
+    (calendar,) = values(BACKUP_TIMER, "OnCalendar", "Timer")
+    first = _minutes(re.search(r"(\d\d:\d\d):00 UTC$", calendar).group(1))
+    slack = sum(
+        int(values(BACKUP_TIMER, key, "Timer")[0].removesuffix("min"))
+        for key in ("RandomizedDelaySec", "AccuracySec")
+    )
+    last = first + slack + seconds(BACKUP_SERVICE, "TimeoutStartSec", "Service") // 60
+    assert any(
+        q["weekday"] is None and _minutes(q["start"]) <= first and last <= _minutes(q["end"])
+        for q in knob["quiet"]
+    )
+
+
+def test_every_timers_service_is_declared_no_restarter(knob: dict) -> None:
+    """The probe can't follow a release's own interpreter, so each timer needs
+    its line. None of them starts or restarts a unit; one that does is a
+    ``restarter`` instead."""
+    services = {values(t, "Unit", "Timer")[0] for t in DEPLOY.glob("*.timer")}
+    assert services >= {BACKUP_SERVICE.name}
+    assert _excepted(knob, "not-restarter") == services
 
 
 def test_both_units_are_runbook_services(knob: dict) -> None:

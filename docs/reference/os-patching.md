@@ -11,11 +11,14 @@ knob, `.skills/patching-hosts`, held by `tests/deploy/test_patching_hosts_knob.p
   raised while the API is down is lost (#91).
 - **A run outside the windows** adds a one-off `window` line to the working
   tree and removes it after; it is never committed.
-- **The recovery point** lands in `/var/backups/patching-hosts-<UTC>/`, root
-  only, with its retention date in the `recovery-point` file there. The
-  owner copies each dump off the node with `ssh notifier.exe.xyz 'sudo cat
-  <path>' > <file>` and attests its sha256 to the bulk step. The Fernet key
-  never travels with it.
+- **The recovery point is the nightly backup** (#245). `recovery-point.sh`
+  starts `notifier-backup.service`, needs that run to succeed, and reads the
+  object's name from its log. The owner confirms the object is in the bucket
+  (`--list` in [RECOVERY.md § Restore](../RECOVERY.md#restore)), and the bulk
+  step takes its name: `--offnode-object notifier/<timestamp>.dump`. The record
+  and its retention date land in `/var/backups/patching-hosts-<UTC>/`, root only.
+- **`notifier_dev` and `notifier_test` aren't captured**, by dated exceptions in
+  the knob. Past its date, one is a finding and turns the local suite red.
 - **Tailscale is its own held step**, scoped by
   `deploy/apt-preferences.d/tailscale.pref`; its own auto-update stays off,
   on the node and for the tailnet.

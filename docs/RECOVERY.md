@@ -155,7 +155,7 @@ co-status never retries an alert's notice, so look at each one.
 ```bash
 MONITOR=$(systemctl show notifier-backup -p Environment --value | tr ' ' '\n' |
   sed -n 's/^NOTIFIER_BACKUP_MONITOR_ID=//p')
-sudo systemd-run --wait --pipe --expand-environment=no \
+sudo systemd-run --wait --collect --pipe --expand-environment=no \
   -p DynamicUser=yes -p User=notifier_backup -p WorkingDirectory=/srv/notifier/live \
   -p LoadCredential=gcs:/etc/notifier/co-notifier-backup.json \
   -p LoadCredential=status-checkin-key:/etc/notifier/status-checkin.key \
