@@ -149,6 +149,13 @@ def test_knob_is_a_scheduled_production_host(knob: dict) -> None:
     assert knob["window"]
 
 
+def test_the_weekly_cadence_is_stated() -> None:
+    """The owner's decision of 2026-12-26, written down rather than left to the
+    skill's default. Read as text, so it holds in CI too."""
+    lines = [line.split() for line in KNOB.read_text().splitlines()]
+    assert [line[1:2] for line in lines if line[:1] == ["cadence"]] == [["weekly"]]
+
+
 def test_every_database_is_captured_or_excepted(knob: dict) -> None:
     assert _captured(knob) == CAPTURED
     assert _excepted(knob, "database") == EXCEPTED

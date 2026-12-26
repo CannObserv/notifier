@@ -309,7 +309,7 @@ Fernet key is held: [RECOVERY.md](RECOVERY.md).
 
 ### OS patching (#113)
 
-Monthly and owner-approved, under the vendored `patching-hosts` skill and this
+Weekly and owner-approved, under the vendored `patching-hosts` skill and this
 host's knob, `.skills/patching-hosts`: windows, callers, recovery point and
 the Tailscale step in [reference/os-patching.md](reference/os-patching.md).
 Its free-space floor is the disk GC's alert line: [reference/disk-gc.md](reference/disk-gc.md).

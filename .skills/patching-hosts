@@ -4,6 +4,8 @@
 # notice raised while the API is down is lost.
 class production
 posture scheduled
+# The owner's decision of 2026-12-26. Either window meets it.
+cadence weekly
 
 # Near-silent hours: 60 days of dispatches landed almost all 14:00-00:00 UTC.
 window Tue 08:00-11:30
