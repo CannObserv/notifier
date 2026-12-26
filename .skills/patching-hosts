@@ -16,6 +16,9 @@ quiet 03:25-04:00 Sun              # address-validator docker-prune, Sun 03:30
 quiet 04:55-05:45 Sun              # address-validator disk-hygiene, Sun 05:00
 quiet 11:40-13:00                  # observo-backup: 11:43, +10 min jitter, +1 min AccuracySec, 1 h timeout (#102)
 
+# This host's own nightly backup. A hung run's alert is dispatched here too.
+quiet 06:10-07:30                  # notifier-backup: 06:17, +10 min jitter, +1 min AccuracySec, 1 h timeout (#245)
+
 # A dispatch sends and commits inside its request, and redelivery (#96) is a
 # request too, so open connections are the in-flight count. Uvicorn closes
 # an idle one after 5 s.
@@ -34,8 +37,19 @@ health curl -sf -m5 "http://$(tailscale ip -4):9001/ready" | jq -e '.environment
 # tailscaled start that keeps no upstream leaves them all green (#190).
 health getent hosts api.mailgun.net hooks.slack.com
 
-# notifier_test is captured too: 8 MB, and an exception would need renewing.
-datastore postgres postgresql@16-main notifier notifier_dev notifier_test
+# Only production is captured: the owner's decision of 2026-12-23 (#245). The
+# recovery point starts the nightly backup and needs a fresh success of it,
+# in place of a dump copied off by hand. object= takes the name from its log
+# line, without the bucket's (docs/RECOVERY.md).
+datastore postgres postgresql@16-main notifier
+backup notifier-backup.service postgresql@16-main object=backup[[:space:]]uploaded:[[:space:]]gs://[^/]+/([^[:space:]]+\.dump)
+
+# Past its date, a line is a finding and turns the local suite red: review it.
+exception database:notifier_dev 2027-06-30 the dev endpoint's database; migrated by the deploy and seeded again by hand, nothing in it to recover
+exception database:notifier_test 2027-06-30 the suite's database (tests/conftest.py); nothing in it to recover
+# The restarter scan can't follow the release's own interpreter.
+exception not-restarter:notifier-backup.service 2027-06-30 pg_dump, pg_restore, the GCS upload and a check-in (src/core/backup.py); starts nothing
+exception not-restarter:notifier-drift.service 2027-06-30 asks GitHub whether live lags main and checks in (scripts/deploy_drift.py); starts nothing
 
 # Both units bind tailscaled's address but order only After= it, so its
 # restart is its own step. Scoped by deploy/apt-preferences.d/tailscale.pref.

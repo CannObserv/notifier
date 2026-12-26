@@ -7,6 +7,10 @@ at 06:17 UTC, with up to 10 minutes of jitter. It dumps the production database
 co-status's `co-notifier-backup`. The code is `src/core/backup.py` and
 `src/core/restore.py`.
 
+An OS patch run starts the same service as its recovery point, so an extra dump
+and `ok` that day are expected, and a failure then pages like any other
+([os-patching.md](reference/os-patching.md)).
+
 **What isn't backed up:** `notifier_dev` and `notifier_test` (nothing in either
 needs recovering, the owner's decision of 2026-12-23), the roles (cluster state,
 which no dump carries), and the Fernet key.
@@ -155,7 +159,7 @@ co-status never retries an alert's notice, so look at each one.
 ```bash
 MONITOR=$(systemctl show notifier-backup -p Environment --value | tr ' ' '\n' |
   sed -n 's/^NOTIFIER_BACKUP_MONITOR_ID=//p')
-sudo systemd-run --wait --pipe --expand-environment=no \
+sudo systemd-run --wait --collect --pipe --expand-environment=no \
   -p DynamicUser=yes -p User=notifier_backup -p WorkingDirectory=/srv/notifier/live \
   -p LoadCredential=gcs:/etc/notifier/co-notifier-backup.json \
   -p LoadCredential=status-checkin-key:/etc/notifier/status-checkin.key \
