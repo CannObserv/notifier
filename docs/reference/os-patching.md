@@ -17,6 +17,10 @@ knob, `.skills/patching-hosts`, held by `tests/deploy/test_patching_hosts_knob.p
   (`--list` in [RECOVERY.md § Restore](../RECOVERY.md#restore)), and the bulk
   step takes its name: `--offnode-object notifier/<timestamp>.dump`. The record
   and its retention date land in `/var/backups/patching-hosts-<UTC>/`, root only.
+- **If the backup can't stand in** (its last run failed, or `--dump`), the script
+  dumps `notifier` into that directory instead. The owner copies it off the node
+  with `ssh notifier.exe.xyz 'sudo cat <path>' > <file>` and gives the bulk step
+  the copy's sha256, `--offnode-sha256`. The Fernet key never travels with it.
 - **`notifier_dev` and `notifier_test` aren't captured**, by dated exceptions in
   the knob. Past its date, one is a finding and turns the local suite red.
 - **Tailscale is its own held step**, scoped by
