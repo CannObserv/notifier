@@ -7,6 +7,10 @@ at 06:17 UTC, with up to 10 minutes of jitter. It dumps the production database
 co-status's `co-notifier-backup`. The code is `src/core/backup.py` and
 `src/core/restore.py`.
 
+An OS patch run starts the same service as its recovery point, so an extra dump
+and `ok` that day are expected, and a failure then pages like any other
+([os-patching.md](reference/os-patching.md)).
+
 **What isn't backed up:** `notifier_dev` and `notifier_test` (nothing in either
 needs recovering, the owner's decision of 2026-12-23), the roles (cluster state,
 which no dump carries), and the Fernet key.
