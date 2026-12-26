@@ -20,6 +20,7 @@ its date is a finding, so the suite goes red here then: review the line.
 
 import asyncio
 import json
+import math
 import os
 import re
 import shutil
@@ -193,7 +194,8 @@ def test_no_step_can_overlap_a_backup_run(knob: dict) -> None:
         int(values(BACKUP_TIMER, key, "Timer")[0].removesuffix("min"))
         for key in ("RandomizedDelaySec", "AccuracySec")
     )
-    last = first + slack + seconds(BACKUP_SERVICE, "TimeoutStartSec", "Service") // 60
+    timeout = math.ceil(seconds(BACKUP_SERVICE, "TimeoutStartSec", "Service") / 60)
+    last = first + slack + timeout
     assert any(
         q["weekday"] is None and _minutes(q["start"]) <= first and last <= _minutes(q["end"])
         for q in knob["quiet"]
