@@ -200,13 +200,15 @@ def test_no_step_can_overlap_a_backup_run(knob: dict) -> None:
     )
 
 
-def test_every_timers_service_is_declared_no_restarter(knob: dict) -> None:
+def test_every_timer_is_declared_a_restarter_or_not(knob: dict) -> None:
     """The probe can't follow a release's own interpreter, so each timer needs
-    its line. None of them starts or restarts a unit; one that does is a
-    ``restarter`` instead."""
-    services = {values(t, "Unit", "Timer")[0] for t in DEPLOY.glob("*.timer")}
-    assert services >= {BACKUP_SERVICE.name}
-    assert _excepted(knob, "not-restarter") == services
+    a line: ``restarter`` if its job starts or restarts a unit, and an
+    exception for its service if not."""
+    services = {t.name: values(t, "Unit", "Timer")[0] for t in DEPLOY.glob("*.timer")}
+    assert BACKUP_TIMER.name in services
+    restarters = {r["unit"] for r in knob["restarter"]}
+    expected = {service for timer, service in services.items() if timer not in restarters}
+    assert _excepted(knob, "not-restarter") == expected
 
 
 def test_both_units_are_runbook_services(knob: dict) -> None:
