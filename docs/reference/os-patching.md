@@ -5,15 +5,16 @@ probe, recovery point, the apply in held steps, the reboot, post-boot checks.
 Its procedure is the skill's `SKILL.md`; what only this host knows is the
 knob, `.skills/patching-hosts`, held by `tests/deploy/test_patching_hosts_knob.py`:
 
-- **Windows are UTC**, Tue and Wed 08:00–11:30, the hours the `dispatches`
-  table shows near-silent. The `quiet` ranges are the callers' jobs whose
-  `OnFailure=` handlers dispatch here: no caller retries for long, so an alert
-  raised while the API is down is lost (#91).
-- **One run a week, in either window** (`cadence weekly`). A window that opens
-  more than six days after the last run and closes with no new one makes the
-  host overdue. A week with nothing pending ends at the readings: no approval,
+- **The window is UTC**, Tue 13:00–15:30 (the owner's decision, 2026-12-25). It
+  opens as the last `quiet` range ends, and overlaps the start of the day's
+  traffic, so restarts go early in it. The `quiet` ranges are the callers'
+  jobs whose `OnFailure=` handlers dispatch here: no caller retries for long,
+  so an alert raised while the API is down is lost (#91).
+- **One run a week** (`cadence weekly`), with no second window to fall back
+  on. A window that opens more than six days after the last run and closes
+  with no new one makes the host overdue. A week with nothing pending ends at the readings: no approval,
   no recovery point, no restart.
-- **A run outside the windows** adds a one-off `window` line to the working
+- **A run outside the window** adds a one-off `window` line to the working
   tree and removes it after; it is never committed.
 - **The recovery point is the nightly backup** (#245). `recovery-point.sh`
   starts `notifier-backup.service`, needs that run to succeed, and reads the

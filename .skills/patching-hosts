@@ -4,7 +4,7 @@
 # notice raised while the API is down is lost.
 class production
 posture scheduled
-# The owner's decision of 2026-12-26. Either window meets it.
+# The owner's decision of 2026-12-26.
 cadence weekly
 
 # co-notifier-patch-due (CannObserv/status#233): alerts when a window closes
@@ -12,9 +12,9 @@ cadence weekly
 # file, so a change here reaches it only by a deploy (#262).
 patch-due 01MAX6454EGG4H2XX7C4SB3EFE
 
-# Near-silent hours: 60 days of dispatches landed almost all 14:00-00:00 UTC.
-window Tue 08:00-11:30
-window Wed 08:00-11:30
+# The owner's decision of 2026-12-25. It opens as observo-backup's quiet range
+# ends. Traffic runs 14:00-00:00 UTC, so aim to finish restarts early in it.
+window Tue 13:00-15:30
 
 # Callers' scheduled jobs whose OnFailure= handler dispatches here.
 quiet 02:55-03:30                  # address-validator audit-archive, 03:00
