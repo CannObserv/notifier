@@ -71,6 +71,21 @@ KEEP=3
 
 # --- hooks -------------------------------------------------------------------
 
+# In the release, before it is made read-only: the patching-hosts skill, which
+# git archive leaves out with the rest of its submodule. The patch-due check
+# runs it, and the knob beside it, through /srv/notifier/live (#262). Taken at
+# the commit this release pins, never the checkout's own HEAD.
+build_extra() {
+  local vendor=skills-vendor/gregoryfoster-skills pin
+  pin="$(git -C "$SRC" rev-parse --verify "$sha:$vendor")"
+  if ! git -C "$SRC/$vendor" cat-file -e "$pin^{commit}" 2>/dev/null; then
+    note "build_extra: $SRC/$vendor has no commit $pin; run git submodule update --init there"
+    return 1
+  fi
+  mkdir -p "$release/$vendor"
+  git -C "$SRC/$vendor" archive "$pin" skills/patching-hosts | tar -x -C "$release/$vendor"
+}
+
 # In the release: one Alembic head, or nothing is switched. A second head has
 # no "behind", so migrate could not answer for it.
 post_build_check() {

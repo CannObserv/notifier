@@ -61,6 +61,9 @@ CLUSTER = "postgresql@16-main"
 DEPLOY = REPO_ROOT / "deploy"
 BACKUP_SERVICE = DEPLOY / "notifier-backup.service"
 BACKUP_TIMER = DEPLOY / "notifier-backup.timer"
+LIVE = "/srv/notifier/live"
+#: Rendered by the skill's install-due.sh, so it isn't in deploy/.
+PATCH_DUE_UNIT = Path("/etc/systemd/system/patching-hosts-due.service")
 
 
 def _resolve(config: Path) -> dict:
@@ -154,6 +157,25 @@ def test_the_weekly_cadence_is_stated() -> None:
     skill's default. Read as text, so it holds in CI too."""
     lines = [line.split() for line in KNOB.read_text().splitlines()]
     assert [line[1:2] for line in lines if line[:1] == ["cadence"]] == [["weekly"]]
+
+
+def test_a_missed_week_is_reported(knob: dict) -> None:
+    """co-notifier-patch-due (CannObserv/status#233), with the skill's default
+    key file and URL (#262)."""
+    due = knob["patch_due"]
+    assert due["monitor"] == "01MAX6454EGG4H2XX7C4SB3EFE"
+    assert due["key_file"] == "/etc/patching-hosts/status-checkin.key"
+    assert due["url"] == "http://status:9000/api/v1/monitors"
+
+
+@pytest.mark.skipif(not PATCH_DUE_UNIT.exists(), reason="the patch-due check isn't installed here")
+def test_the_installed_check_runs_the_live_release() -> None:
+    """From a checkout, code that was never deployed would run as root, hourly
+    (gregoryfoster/skills#882)."""
+    [start] = values(PATCH_DUE_UNIT, "ExecStart", "Service")
+    assert f"{LIVE}/skills-vendor/" in start
+    assert f"--config {LIVE}/.skills/patching-hosts" in start
+    assert "/home/" not in start
 
 
 def test_every_database_is_captured_or_excepted(knob: dict) -> None:

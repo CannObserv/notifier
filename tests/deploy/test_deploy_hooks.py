@@ -8,6 +8,9 @@ repo's own tree, with stubs for systemd, sudo, uv and GitHub, and runs
 
 notifier's hooks (#223, docs/plans/2026-12-18-releases-design.md):
 
+- ``build_extra``: the patching-hosts skill's files, at the commit the release
+  pins, since ``git archive`` leaves a submodule out and the patch-due check
+  runs from the live release (#262);
 - ``post_build_check``: one Alembic head, or nothing is switched;
 - ``migrate``: per target, from the release, with that target's DSN and only
   live's production opt-in; upgrade when behind, skip when current or ahead,
@@ -38,6 +41,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -49,6 +53,8 @@ MARK_SHA = "# deploying-releases-harness-sha256: "
 TAILNET = "100.64.1.2"
 PROD_URL = "postgresql+asyncpg://notifier:prodsecret@localhost/notifier"
 DEV_URL = "postgresql+asyncpg://notifier:devsecret@localhost/notifier_dev"
+VENDOR = "skills-vendor/gregoryfoster-skills"
+SKILL = f"{VENDOR}/skills/patching-hosts"
 
 
 def _load():
@@ -122,9 +128,46 @@ esac
 """
 
 
+def _commit(clone: Path, message: str) -> str:
+    git = deploy_harness.git
+    who = ["-c", "user.email=harness@example.com", "-c", "user.name=harness"]
+    git(clone, *who, "commit", "-q", "-m", message)
+    return git(clone, "rev-parse", "HEAD")
+
+
+def _vendor_commit(h, patch_due: str) -> str:
+    """A commit of the vendored skills repo, whose patch-due.sh says *patch_due*."""
+    files = {
+        "skills/patching-hosts/scripts/patch-due.sh": patch_due,
+        "skills/patching-hosts/assets/due/patching-hosts-due.service.tmpl": "[Service]\n",
+        "skills/another-skill/SKILL.md": "not deployed\n",
+    }
+    for rel, body in files.items():
+        path = h.vendor / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+    deploy_harness.git(h.vendor, "add", "-A")
+    return _commit(h.vendor, "harness: skills")
+
+
+def _pin(h, commit: str) -> str:
+    """Main moves the submodule pin to *commit*, and the checkout pulls it."""
+    git = deploy_harness.git
+    git(h.checkout, "update-index", "--add", "--cacheinfo", f"160000,{commit},{VENDOR}")
+    sha = _commit(h.checkout, "harness: the skills pin")
+    git(h.checkout, "push", "-q", "origin", "main")
+    h.main.append(sha)
+    return sha
+
+
 @pytest.fixture
 def harness(tmp_path):
     h = deploy_harness.Harness(REPO, tmp_path)
+    # The harness leaves submodules out; the checkout's own is a repo at the pin.
+    h.vendor = h.checkout / VENDOR
+    h.vendor.mkdir(parents=True)
+    deploy_harness.git(h.vendor, "init", "-q", "-b", "main")
+    _pin(h, _vendor_commit(h, "first\n"))
     ctl = tmp_path / "ctl"
     ctl.mkdir()
     h.ctl = ctl
@@ -204,6 +247,44 @@ def test_a_service_that_dies_on_the_new_build_switches_back(harness):
     result = deploy(harness, FAKE_DIES_ON=harness.build(sha))
     assert result.returncode == 1, result.stdout + result.stderr
     assert targets(harness) == before
+
+
+def test_a_release_carries_the_patching_skill_and_the_knob(harness):
+    """The installed check runs both through /srv/notifier/live (#262)."""
+    assert deploy(harness).returncode == 0
+    release = harness.release(harness.main[-1])
+    assert (release / SKILL / "scripts" / "patch-due.sh").read_text() == "first\n"
+    assert (release / SKILL / "assets" / "due" / "patching-hosts-due.service.tmpl").is_file()
+    assert (release / ".skills" / "patching-hosts").is_file()
+    assert [p.name for p in (release / VENDOR / "skills").iterdir()] == ["patching-hosts"]
+
+
+def test_the_skill_is_the_releases_pin_not_the_checkouts_head(harness):
+    """A checkout can sit on another skills commit; what was merged is what runs."""
+    _vendor_commit(harness, "never merged\n")
+    result = deploy(harness)
+    assert result.returncode == 0, result.stdout + result.stderr
+    release = harness.release(harness.main[-1])
+    assert (release / SKILL / "scripts" / "patch-due.sh").read_text() == "first\n"
+
+
+def test_a_pin_the_checkout_does_not_have_refuses_the_build(harness):
+    assert deploy(harness).returncode == 0
+    before = targets(harness)
+    _pin(harness, "1" * 40)
+    result = deploy(harness)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "git submodule update --init" in result.stderr
+    assert "build_extra failed" in result.stderr
+    assert targets(harness) == before
+
+
+def test_the_drift_check_counts_what_the_patch_due_check_runs():
+    """A merged skill or knob change that waits undeployed must alert too."""
+    table = tomllib.loads((REPO / "pyproject.toml").read_text())
+    counted = table["tool"]["deploying-releases"]["drift"]["runtime_paths"]
+    # GitHub names a submodule's bump by its directory.
+    assert {VENDOR, ".skills/patching-hosts"} <= set(counted)
 
 
 def test_each_target_migrates_its_own_database_and_only_live_opts_in(harness):

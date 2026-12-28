@@ -7,6 +7,11 @@ posture scheduled
 # The owner's decision of 2026-12-26. Either window meets it.
 cadence weekly
 
+# co-notifier-patch-due (CannObserv/status#233): alerts when a window closes
+# with updates owed and no run. Its units run the live release's copy of this
+# file, so a change here reaches it only by a deploy (#262).
+patch-due 01MAX6454EGG4H2XX7C4SB3EFE
+
 # Near-silent hours: 60 days of dispatches landed almost all 14:00-00:00 UTC.
 window Tue 08:00-11:30
 window Wed 08:00-11:30

@@ -32,3 +32,51 @@ knob, `.skills/patching-hosts`, held by `tests/deploy/test_patching_hosts_knob.p
   on the node and for the tailnet.
 
 Each run's record goes on its issue; the first is #113.
+
+## The patch-due check (#262)
+
+Hourly, `patching-hosts-due.timer` reads the last run against the knob's
+windows and checks in to co-status as `co-notifier-patch-due`
+(CannObserv/status#233). It never starts a run.
+
+| Alert | Means |
+|---|---|
+| `missed` | A window closed with updates or a reboot owed, and no run since |
+| `no-run` | No run is on record at all, and something is owed |
+| `unreadable` | A reading failed; the next hour reads again |
+| `knob` | The knob's posture or windows no longer say when a run is due |
+| `missing` | The check itself isn't reporting: timer, host, key or network |
+
+**It runs the live release**, as root: the skill's scripts and the knob under
+`/srv/notifier/live`, never a checkout. `build_extra` in
+`scripts/deploy_hooks.sh` puts the skill in each release at the commit it pins.
+So a knob change or a skills bump reaches the check only by a deploy, and the
+drift check alerts when either waits over 8 h. After a rollback to a release
+without the skill, the check fails until the next deploy.
+
+**Keep the newest `/var/backups/patching-hosts-<UTC>/`**: the check dates the
+last run by it. Older ones go at the end of their retention.
+
+```bash
+S=/srv/notifier/live/skills-vendor/gregoryfoster-skills/skills/patching-hosts/scripts
+K=/srv/notifier/live/.skills/patching-hosts
+
+# What it would send; sends nothing
+sudo bash "$S/patch-due.sh" --host notifier --config "$K" --print
+sudo journalctl -u patching-hosts-due -n 5
+
+# Install or update the units; add --check to only compare. Never starts the timer
+sudo bash "$S/install-due.sh" --host notifier --scripts-dir "$S" --config "$K"
+```
+
+A deploy moves the scripts and the knob, never these two units: run the
+installer with `--check` after a skills bump.
+
+**The key**, `/etc/patching-hosts/status-checkin.key` (`root:root 0600`), is a
+third copy of the `co-notifier` tenant's one key
+([the other two](../DEPLOYMENT.md#the-drift-check-223)).
+
+**Turning it on** is one session, after a patch run is on record: `--print`
+reads `ok` or `due`, the first check-in by hand, the monitor's enable, a test
+alert, then the timer. The order and its limits are on #262 and in the skill's
+`references/due.md`.

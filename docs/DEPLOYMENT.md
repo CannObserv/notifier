@@ -284,7 +284,8 @@ sudo systemd-run --wait --pipe -p DynamicUser=yes -p WorkingDirectory=/srv/notif
 
 **The key**, `/etc/notifier/status-checkin.key` (`root:root 0400`), is a copy
 of the disk sensor's `/etc/cannobserv/disk-gc/checkin.key`, the `co-notifier`
-tenant's one key. Rotating it means replacing both.
+tenant's one key. The patch-due check has a third, `/etc/patching-hosts/status-checkin.key`
+([os-patching.md](reference/os-patching.md#the-patch-due-check-262)). Rotating it means replacing all three.
 
 **To keep a lag on purpose, stop the timer and pause the monitor.** Either
 alone still pages: a stopped timer goes `missing` after 2.5 h, and a paused
@@ -311,7 +312,8 @@ Fernet key is held: [RECOVERY.md](RECOVERY.md).
 
 Weekly and owner-approved, under the vendored `patching-hosts` skill and this
 host's knob, `.skills/patching-hosts`: windows, callers, recovery point and
-the Tailscale step in [reference/os-patching.md](reference/os-patching.md).
+the Tailscale step in [reference/os-patching.md](reference/os-patching.md). A
+missed week alerts through [the patch-due check](reference/os-patching.md#the-patch-due-check-262).
 Its free-space floor is the disk GC's alert line: [reference/disk-gc.md](reference/disk-gc.md).
 
 ### The credential audit channel (#67)
