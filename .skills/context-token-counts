@@ -3,23 +3,24 @@
 # The offline estimators prefer a file's own last exact measurement to the
 # repo-wide figure in .skills/context-token-ratio, falling back to it for a
 # file never counted exactly or since drifted far from the size recorded here.
-14665 5979 AGENTS.md
-25705 9655 docs/ARCHITECTURE.md
-4434 1718 docs/CI.md
-25694 10046 docs/COMMANDS.md
-22702 9012 docs/DEPLOYMENT.md
-9600 3624 docs/RELEASING.md
-23912 9156 docs/SKILLS.md
+14650 5991 AGENTS.md
+26518 9993 docs/ARCHITECTURE.md
+7489 2880 docs/CI.md
+25295 9970 docs/COMMANDS.md
+25142 10096 docs/DEPLOYMENT.md
+13830 5780 docs/RECOVERY.md
+9499 3602 docs/RELEASING.md
+24014 9196 docs/SKILLS.md
 26709 9767 docs/SOCRATICODE.md
 5197 2001 docs/reference/credential-audit.md
 1986 845 docs/reference/disk-gc.md
-18006 6566 docs/reference/drift-tests.md
+19109 6934 docs/reference/drift-tests.md
 2668 1097 docs/reference/exe-setup.md
-8229 3366 docs/reference/memory-reservation.md
+8321 3410 docs/reference/memory-reservation.md
 8673 3238 docs/reference/monitors.md
-1303 520 docs/reference/os-patching.md
+4492 1736 docs/reference/os-patching.md
 2307 836 docs/reference/request-timing.md
-5168 1987 docs/reference/scripts.md
+5789 2253 docs/reference/scripts.md
 5181 1925 docs/reference/shared-store.md
-25073 9936 docs/reference/tailscale.md
-6118 2149 docs/reference/test-inventory.md
+25107 9949 docs/reference/tailscale.md
+7330 2552 docs/reference/test-inventory.md
