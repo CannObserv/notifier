@@ -649,8 +649,10 @@ async def test_the_first_dispatch_after_a_database_restart_is_sent(
     """It was a 500, and no caller retries for long (#266, #91).
 
     No ``get_db_session`` override: the request takes its session from the
-    API's own engine, as in production.
+    API's own engine, as in production. Asserted, since one leaked by another
+    test would bypass that engine and pass without the fix.
     """
+    assert get_db_session not in app.dependency_overrides
     held_sink.release.set()
     transport = ASGITransport(app=app, raise_app_exceptions=False)
     async with AsyncClient(transport=transport, base_url="http://test") as c:
