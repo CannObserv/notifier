@@ -1,6 +1,7 @@
 """Tests for src/core/database.py — env reading and lazy engine init."""
 
 import pytest
+from sqlalchemy import text
 
 from src.core import database, db_safety
 
@@ -69,6 +70,12 @@ def test_reset_engine_releases_session_factory(_db_url):
     database.reset_engine()
     f2 = database.get_session_factory()
     assert f1 is not f2
+
+
+async def test_a_connection_the_server_closed_is_replaced_at_checkout(engine_after_db_restart):
+    """The first query after a Postgres restart succeeds (#266)."""
+    async with engine_after_db_restart.connect() as conn:
+        assert await conn.scalar(text("SELECT 1")) == 1
 
 
 def test_get_database_url_refuses_production(monkeypatch):

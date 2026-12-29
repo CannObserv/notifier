@@ -643,6 +643,33 @@ async def _rows_with_key(test_engine, tenant_id: str, key: str) -> int:
         )
 
 
+async def test_the_first_dispatch_after_a_database_restart_is_sent(
+    engine_after_db_restart, live_tenant, held_sink
+):
+    """It was a 500, and no caller retries for long (#266, #91).
+
+    No ``get_db_session`` override: the request takes its session from the
+    API's own engine, as in production. Asserted, since one leaked by another
+    test would bypass that engine and pass without the fix.
+    """
+    assert get_db_session not in app.dependency_overrides
+    held_sink.release.set()
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as c:
+        response = await c.post(
+            "/api/v1/dispatch",
+            headers=live_tenant.headers,
+            json={
+                "title_template": "t",
+                "body_template": "b",
+                "channel_ids": live_tenant.channel_ids,
+            },
+        )
+
+    assert response.status_code == 202
+    assert sorted(held_sink.paths) == ["/c0", "/c1"]
+
+
 class TestConcurrentIdempotency:
     """#115: a retry that lands while the first call is still sending.
 
