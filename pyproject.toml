@@ -119,6 +119,10 @@ runtime_paths = [
     "scripts/copy_channels.py",
     "scripts/seed_dev_channels.py",
     "deploy/notifier*",
+    # The patch-due check runs both from the live release (#262). GitHub names a
+    # submodule's bump by its directory.
+    "skills-vendor/gregoryfoster-skills",
+    ".skills/patching-hosts",
 ]
 workflow = "ci.yml"
 units_dir = "deploy"
