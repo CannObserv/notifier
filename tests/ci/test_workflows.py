@@ -11,7 +11,7 @@ filed about. The rest are conditions a reader cannot see in the YAML:
 
 * **The test database must be named with a ``_test`` suffix.** ``db_safety``
   matches the suffix, not a substring, and ``get_database_url()`` is the
-  chokepoint every connection crosses. A service container named ``notifier``
+  chokepoint every connection crosses. A container's database named ``notifier``
   fails the whole suite at fixture setup with what reads like a security
   refusal rather than the config typo it is.
 * **The migrations job needs its own database.** ``tests/conftest.py`` builds
@@ -34,11 +34,16 @@ filed about. The rest are conditions a reader cannot see in the YAML:
   tested-tree rule found a passing PR run of the same tree, and a rule that
   failed or never ran leaves them running.
 * **No image may come from Docker Hub (#220).** Its auth outages fail every
-  job with a service container before a step runs. Docker resolves any name
-  whose first segment is not a host to Docker Hub, so the check follows
-  Docker's rule, not a list of spellings.
+  job that pulls from it. Docker resolves any name whose first segment is not
+  a host to Docker Hub, so the check follows Docker's rule, not a list of
+  spellings.
+* **Postgres must have a second registry (#249).** ``services:`` takes one
+  image, and ECR Public refused five pulls in a week. Both jobs start it from
+  a step, ``scripts/ci_service.sh``, whose registries the Docker Hub check
+  asks for by running it: an image it would pull is in no workflow file.
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -47,6 +52,7 @@ import shlex
 import shutil
 import subprocess
 import tomllib
+import warnings
 from pathlib import Path
 
 import pytest
@@ -63,6 +69,12 @@ AUDIT = WORKFLOWS / "audit.yml"
 CANARY_STEP_PATTERN = "uv audit --script"
 GATE_JOB = "merge-check"
 ATTEST_CONTEXT = "gate/local"
+CI_SERVICE = REPO_ROOT / "scripts" / "ci_service.sh"
+CI_SERVICE_ASSET = (
+    REPO_ROOT
+    / "skills-vendor/gregoryfoster-skills/skills/init-project-fastapi/assets"
+    / "ci_service.sh"
+)
 
 # PyYAML resolves a bare `on:` key to the boolean True (the YAML 1.1 "Norway
 # problem"). GitHub Actions means the string. Look up both rather than
@@ -106,12 +118,21 @@ def python_jobs(doc: dict) -> list[tuple[str, dict]]:
     return [(name, job) for name, job in doc["jobs"].items() if name != GATE_JOB]
 
 
-def postgres(job: dict) -> dict:
-    return job["services"]["postgres"]
+def postgres_step(job: dict) -> dict:
+    """The one step starting Postgres through scripts/ci_service.sh (#249)."""
+    found = [step for step in steps(job) if CI_SERVICE.name in step.get("run", "")]
+    assert len(found) == 1, f"expected one step running scripts/{CI_SERVICE.name}"
+    return found[0]
 
 
-def service_env(job: dict) -> dict:
-    return postgres(job)["env"]
+def service_options(job: dict, option: str) -> list[str]:
+    """Each value that step gives ci_service.sh for ``option``."""
+    words = shlex.split(postgres_step(job)["run"])
+    return [value for flag, value in zip(words, words[1:], strict=False) if flag == option]
+
+
+def service_env(job: dict) -> dict[str, str]:
+    return dict(value.split("=", 1) for value in service_options(job, "--env"))
 
 
 @pytest.fixture(scope="module")
@@ -330,11 +351,61 @@ def test_every_job_bounds_its_own_runtime(workflow):
         assert job.get("timeout-minutes"), f"{workflow.name}:{name} has no timeout"
 
 
+#: Each database job, and the first command in it that connects.
+DATABASE_USERS = [("test", "uv run pytest"), ("migrations", "alembic upgrade head")]
+
+
 @pytest.mark.parametrize("job_name", ["test", "migrations"], ids=["test", "migrations"])
-def test_database_services_are_waited_for(ci, job_name):
+def test_database_is_waited_for(ci, job_name):
     """Without a health check the job races container startup, and the failure
-    surfaces as an intermittent red — the hardest kind to attribute."""
-    assert "pg_isready" in postgres(ci["jobs"][job_name])["options"]
+    surfaces as an intermittent red — the hardest kind to attribute. Over TCP
+    (-h): while it initialises, the image runs a temporary server on the
+    socket alone, and a check over the socket passes there."""
+    job = ci["jobs"][job_name]
+    env = service_env(job)
+    assert service_options(job, "--health-cmd") == [
+        f"pg_isready -h 127.0.0.1 -U {env['POSTGRES_USER']} -d {env['POSTGRES_DB']}"
+    ]
+
+
+@pytest.mark.parametrize(("job_name", "command"), DATABASE_USERS)
+def test_database_starts_before_the_step_that_needs_it(ci, job_name, command):
+    """`services:` started it before every step; a step has an order to get
+    wrong. After the checkout, too, since that brings the script."""
+    job = ci["jobs"][job_name]
+    order = steps(job)
+    start = order.index(postgres_step(job))
+    first_use = next(i for i, s in enumerate(order) if command in s.get("run", ""))
+    checkout = next(i for i, s in enumerate(order) if "actions/checkout" in s.get("uses", ""))
+    assert checkout < start < first_use
+    assert "if" not in order[start], "a skipped step leaves no database"
+
+
+@pytest.mark.parametrize("job_name", ["test", "migrations"])
+def test_the_url_reaches_the_published_database(ci, job_name):
+    """The step and the job's `env:` are two places now, and nothing else
+    holds the user, password, port and database in step."""
+    job = ci["jobs"][job_name]
+    env = service_env(job)
+    assert service_options(job, "--publish") == ["5432:5432"]
+    url = job["env"]["TEST_DATABASE_URL" if job_name == "test" else "DATABASE_URL"]
+    assert url == (
+        f"postgresql+asyncpg://{env['POSTGRES_USER']}:{env['POSTGRES_PASSWORD']}"
+        f"@localhost:5432/{env['POSTGRES_DB']}"
+    )
+
+
+@pytest.mark.parametrize("job_name", ["test", "migrations"])
+def test_a_failed_job_prints_the_servers_log_last(ci, job_name):
+    """`services:` printed it when the job ended; a step doesn't. Not
+    `failure()`: GitHub cancels a job that reaches timeout-minutes, and
+    `failure()` is false there (gregoryfoster/skills#903). Last, so it covers
+    every step that used the database."""
+    job = ci["jobs"][job_name]
+    start, last = postgres_step(job), steps(job)[-1]
+    [name] = service_options(job, "--name")
+    assert last["run"] == f"docker logs {name}"
+    assert last["if"] == (f"${{{{ !success() && steps.{start['id']}.outcome == 'success' }}}}")
 
 
 # Docker Hub's hostnames. `docker.io` is what Docker normalizes a Hub name to;
@@ -358,7 +429,7 @@ def registry_of(image: str) -> str:
 
 
 def workflow_images(doc: dict) -> list[tuple[str, str]]:
-    """Every image a workflow pulls, as ``(where, image)``.
+    """Every image a workflow file names a registry for, as ``(where, image)``.
 
     A job's ``container`` (a string or a mapping), each of its ``services``,
     and each step that runs ``uses: docker://…``, which pulls the same way.
@@ -377,6 +448,37 @@ def workflow_images(doc: dict) -> list[tuple[str, str]]:
             if uses.startswith("docker://"):
                 images.append((f"{name}.steps[{index}]", uses.removeprefix("docker://")))
     return images
+
+
+def asked_images(doc: dict) -> list[tuple[str, str]]:
+    """Every ``--image`` a step gives ci_service.sh, as ``(where, image)``.
+
+    Ported from init-project-fastapi's test-ci-workflow.py. An expression
+    reads as ``$EXPR``, which the script refuses where a registry is named. An
+    image in a step's own ``docker run`` or ``docker pull`` isn't read.
+    """
+    found = []
+    for name, job in doc.get("jobs", {}).items():
+        for step in steps(job):
+            run = step.get("run", "")
+            if CI_SERVICE.name not in run:
+                continue
+            run = re.sub(r"\$\{\{.*?\}\}", "$EXPR", run).replace("\\\n", " ")
+            words = shlex.split(run, comments=True)
+            images = [b for a, b in zip(words, words[1:], strict=False) if a == "--image"]
+            # No --image still asks: the script refuses the empty name.
+            found += [(f"{name}.{CI_SERVICE.name}", image) for image in images or [""]]
+    return found
+
+
+def service_refs(image: str) -> list[str]:
+    """What ci_service.sh would pull for ``image``, in order: its own answer,
+    so an edit to its registries is read too."""
+    asked = subprocess.run(
+        ["bash", str(CI_SERVICE), "--refs", image], capture_output=True, text=True
+    )
+    assert asked.returncode == 0, asked.stderr.strip()
+    return asked.stdout.split()
 
 
 @pytest.mark.parametrize(
@@ -415,28 +517,97 @@ def test_image_walk_reads_every_form_a_workflow_can_pull():
     ]
 
 
+def test_asked_image_walk_reads_every_spelling_of_the_step():
+    """An image the walk misses is one the Docker Hub check passes unread."""
+    runs = [
+        "bash scripts/ci_service.sh --image postgres:16 --name db",
+        "bash scripts/ci_service.sh \\\n  --image redis:7 --name r  # --image not:this",
+        "bash scripts/ci_service.sh --image ${{ matrix.image }} --name m",
+        "bash scripts/ci_service.sh --name none",
+        "docker logs postgres",
+    ]
+    doc = {"jobs": {"a": {"steps": [{"run": run} for run in runs]}}}
+    where = "a.ci_service.sh"
+    assert asked_images(doc) == [
+        (where, "postgres:16"),
+        (where, "redis:7"),
+        (where, "$EXPR"),
+        (where, ""),
+    ]
+
+
+@pytest.mark.parametrize("image", ["", "$EXPR", "docker.io/library/postgres:16", "bitnami/x:1"])
+def test_service_script_refuses_an_image_it_has_no_registry_for(image):
+    with pytest.raises(AssertionError, match="ci_service: "):
+        service_refs(image)
+
+
 ALL_WORKFLOWS = sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")])
 
 
 @pytest.mark.parametrize("workflow", ALL_WORKFLOWS, ids=[w.name for w in ALL_WORKFLOWS])
 def test_no_workflow_image_resolves_to_docker_hub(workflow):
-    """When auth.docker.io fails, every job pulling from Docker Hub fails at
-    *Initialize containers* before a step runs, and main goes red with no
-    code at fault: 2026-09-18 and 2026-12-16, the only such failures in 90
-    days (#220). An image must name a registry Docker Hub's outages do not
-    reach. Globbed, so a new workflow is covered without an edit here."""
-    for where, image in workflow_images(load(workflow)):
+    """When auth.docker.io fails, every pull from Docker Hub fails, and main
+    goes red with no code at fault: 2026-09-18 and 2026-12-16 (#220). An
+    image must name a registry Docker Hub's outages do not reach, whether a
+    workflow names it or ci_service.sh would pull it (#249). Globbed, so a new
+    workflow is covered without an edit here."""
+    doc = load(workflow)
+    pulled = workflow_images(doc)
+    for where, image in asked_images(doc):
+        pulled += [(where, ref) for ref in service_refs(image)]
+    for where, image in pulled:
         assert "${{" not in image, f"{workflow.name}:{where} pulls an image this test cannot read"
         assert registry_of(image) not in DOCKER_HUB, f"{workflow.name}:{where} pulls {image}"
 
 
 @pytest.mark.parametrize("job_name", ["test", "migrations"])
-def test_database_services_pull_postgres_16_from_ecr_public(ci, job_name):
-    """Not vacuous: the walk above finds both services. ECR Public's token
-    service is separate from Docker Hub's; mirror.gcr.io is a pull-through
-    cache of Docker Hub, independent only while the image is cached (#220)."""
-    images = dict(workflow_images(ci))
-    assert images[f"{job_name}.services.postgres"] == ECR_POSTGRES
+def test_database_jobs_start_postgres_16_with_a_fallback(ci, job_name):
+    """Not vacuous: the walk above finds both steps. Two registries, since
+    each refuses pulls of its own: ECR Public caps them by source IP, which
+    GitHub's runners share, and mirror.gcr.io is a cache of Docker Hub (#249).
+    No `services:` beside the step: it would pull from one registry again."""
+    job = ci["jobs"][job_name]
+    assert "services" not in job
+    assert dict(asked_images(ci))[f"{job_name}.{CI_SERVICE.name}"] == "postgres:16"
+    assert [registry_of(ref) for ref in service_refs("postgres:16")] == [
+        "mirror.gcr.io",
+        "public.ecr.aws",
+    ]
+
+
+SERVICE_MARK = "# init-project-fastapi-ci-service"
+
+
+def service_version(text: str) -> int:
+    found = re.search(rf"(?m)^{SERVICE_MARK}: version (\d+)$", text)
+    assert found, "ci_service.sh has lost its version line"
+    return int(found[1])
+
+
+def test_ci_service_is_the_skills_own_and_current():
+    """Never edited here: the next copy would drop the edit. Its header holds
+    its own sha256, taken with that field zeroed, so an edit fails in CI too,
+    where skills-vendor/ isn't checked out. A copy older than the vendored one
+    only warns: a skills bump's own PR must stay green (#249). Ported from
+    init-project-fastapi's test-ci-workflow.py."""
+    text = CI_SERVICE.read_text()
+    line = re.compile(rf"(?m)^({SERVICE_MARK}-sha256: )(.*)$")
+    recorded = line.search(text)
+    zeroed = line.sub(rf"\g<1>{'0' * 64}", text)
+    assert recorded and recorded[2] == hashlib.sha256(zeroed.encode()).hexdigest(), (
+        "scripts/ci_service.sh was edited by hand: copy it again from init-project-fastapi's "
+        "assets/, and raise the change on gregoryfoster/skills"
+    )
+    if not CI_SERVICE_ASSET.is_file():
+        return  # CI checks out no submodule; the sha256 above is the check there
+    mine, theirs = service_version(text), service_version(CI_SERVICE_ASSET.read_text())
+    if theirs > mine:
+        warnings.warn(
+            f"scripts/ci_service.sh is version {mine}, the vendored skill's is {theirs}: "
+            f"cp {CI_SERVICE_ASSET.relative_to(REPO_ROOT)} scripts/ci_service.sh",
+            stacklevel=1,
+        )
 
 
 def test_test_job_checks_out_full_history_and_tags(ci):

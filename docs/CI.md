@@ -1,7 +1,8 @@
 # CI — what runs, what skips, and the gates behind it
 
 The detail behind [AGENTS.md § Continuous Integration](../AGENTS.md#continuous-integration):
-which runs skip which jobs and why, and the lint policy CI's ruff step enforces.
+which runs skip which jobs and why, where the jobs' Postgres comes from, and the
+lint policy CI's ruff step enforces.
 The attestation's commands are in [COMMANDS.md](COMMANDS.md#shipping-the-local-gate-attestation-182).
 
 ## Skip rules and the runner pin
@@ -42,6 +43,36 @@ reads a push run three ways: `merge-check` passed and every other job skipped
 a mix (partly skipped, never a pass). The name is fixed in the core, so the
 attestation read and the rule share the one job. The by-hand check is in
 [COMMANDS.md](COMMANDS.md#shipping-the-local-gate-attestation-182).
+
+## Where Postgres comes from
+
+`test` and `migrations` each start their own Postgres 16 with a step, *start
+Postgres*, that runs `scripts/ci_service.sh` (#249). It pulls `postgres:16` from
+the first registry that serves it, then waits until the server is healthy:
+
+1. `mirror.gcr.io`, Google's cache of Docker Hub.
+2. ECR Public, which has its own copy, so it also covers Docker Hub being down.
+
+**Never Docker Hub itself:** its auth outages turned main red twice (#220).
+**Not `services:`:** it takes one image, and ECR Public, the only source until
+#249, refused five pulls in a week. It caps anonymous pulls by source IP, and
+GitHub's runners share theirs.
+
+**When a pull is refused:**
+
+- **By the mirror alone:** the job goes on with ECR Public, and the run's page
+  shows a warning with the mirror's answer. Nothing to do.
+- **By both:** *start Postgres* fails, with each registry's answer in its log.
+  Re-run the failed job, which gets another runner and so another IP. If they
+  both say the tag doesn't exist, fix the tag.
+
+A job that fails or times out after Postgres started prints the server's log in
+its last step, *Postgres's log*.
+
+The script is a verbatim copy of init-project-fastapi's asset: never edit it
+here. `tests/ci/test_workflows.py` checks it against its own sha256, warns when
+the vendored skill has a newer version, and refuses any image, named in a
+workflow or pulled by the script, that resolves to Docker Hub.
 
 ## Lint policy
 

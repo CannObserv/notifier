@@ -35,6 +35,16 @@
 # (partly skipped, never a pass). A second gate job beside it would make
 # every push run a mix, so the attestation read lives here too.
 #
+# Postgres starts from a step, scripts/ci_service.sh, not `services:` (#249).
+# `services:` takes one image, and a registry that refuses the pull fails the
+# job before any step runs: Docker Hub's auth outages (2026-09-18, 2026-12-16;
+# #220), then ECR Public's cap on anonymous pulls by source IP, which GitHub's
+# runners share (five times, 2026-12-23 to 29). The script tries mirror.gcr.io,
+# then ECR Public, never Docker Hub, and returns once the server is healthy. If
+# both refuse, re-run the failed job: it gets another runner. It is the vendored
+# skill's, copied and never edited; tests/ci/test_workflows.py holds it to that,
+# and refuses any image that resolves to Docker Hub.
+#
 # Departures from init-project-fastapi's template (references/github-ci.md),
 # each deliberate:
 # - Three jobs, not one `test`. `migrations` keeps its own empty database
@@ -145,11 +155,11 @@ jobs:
     # Skipped for a tested tree (see the header), and for an attested commit
     # on a branch push or a pull request, never a bot's PR or a fork's:
     # neither came from a local gate.
-    # Job level, so a skip never starts the Postgres container (~21s of the
-    # job). `!cancelled()` replaces the implicit success(): a failed
-    # merge-check read leaves `attested` unset, and the suite runs. Every line
-    # at one indent, so `>-` folds the condition to one line: a more-indented
-    # line keeps its newline (auditing-ci-cost traps.md #7).
+    # Job level, so a skip never starts the Postgres container.
+    # `!cancelled()` replaces the implicit success(): a failed merge-check
+    # read leaves `attested` unset, and the suite runs. Every line at one
+    # indent, so `>-` folds the condition to one line: a more-indented line
+    # keeps its newline (auditing-ci-cost traps.md #7).
     if: >-
       !cancelled() && needs.merge-check.outputs.tested != 'true' && (
       needs.merge-check.outputs.attested != 'yes'
@@ -161,34 +171,6 @@ jobs:
       )
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    services:
-      postgres:
-        # ECR Public's copy of the official image, not Docker Hub's: when
-        # auth.docker.io fails, a Hub pull fails this job at "Initialize
-        # containers" before any step runs, and main goes red with no code at
-        # fault (2026-09-18, 2026-12-16; #220). ECR Public's token service is
-        # separate from Docker Hub's, and its postgres:16 index digest matched
-        # Docker Hub's when probed (2026-12-16). mirror.gcr.io was the other
-        # candidate: a pull-through cache of Docker Hub, independent only
-        # while cached.
-        # tests/ci/test_workflows.py refuses any image that resolves to Hub.
-        image: public.ecr.aws/docker/library/postgres:16
-        env:
-          POSTGRES_USER: notifier
-          POSTGRES_PASSWORD: notifier
-          # The _test suffix is load-bearing, not cosmetic. src/core/db_safety.py
-          # classifies a database by the suffix of its *name*, and
-          # get_database_url() is the chokepoint every connection crosses. A
-          # container named `notifier` fails the whole suite at fixture setup
-          # with a production-refusal error that reads nothing like a typo.
-          POSTGRES_DB: notifier_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U notifier"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     env:
       TEST_DATABASE_URL: postgresql+asyncpg://notifier:notifier@localhost:5432/notifier_test
       # The deploy harness (tests/deploy/test_deploy_hooks.py) skips where it
@@ -224,12 +206,31 @@ jobs:
           enable-cache: true
       - name: Install dependencies
         run: uv sync --locked
+      # The database's _test suffix is load-bearing, not cosmetic.
+      # src/core/db_safety.py classifies a database by the suffix of its
+      # *name*, and get_database_url() is the chokepoint every connection
+      # crosses. One named `notifier` fails the whole suite at fixture setup
+      # with a production-refusal error that reads nothing like a typo.
+      - name: start Postgres
+        id: postgres
+        run: >-
+          bash "$GITHUB_WORKSPACE/scripts/ci_service.sh" --image postgres:16 --name postgres
+          --publish 5432:5432
+          --env POSTGRES_USER=notifier --env POSTGRES_PASSWORD=notifier
+          --env POSTGRES_DB=notifier_test
+          --health-cmd "pg_isready -h 127.0.0.1 -U notifier -d notifier_test"
       # No -m and no --cov here: both live in [tool.pytest.ini_options]
       # addopts. A second spelling on the command line overrides rather than
       # composes, and gives the marker expression somewhere to drift.
       # NOTIFIER_SECRET_KEY is not needed — conftest generates a throwaway one.
       - name: Run tests
         run: uv run pytest
+      # The database's side of a failure, which `services:` printed itself. Not
+      # failure(): it's false once the job reaches timeout-minutes, so a hung
+      # run would print nothing (gregoryfoster/skills#903).
+      - name: Postgres's log
+        if: ${{ !success() && steps.postgres.outcome == 'success' }}
+        run: docker logs postgres
 
   migrations:
     # The one gate the test suite structurally cannot be. tests/conftest.py
@@ -244,24 +245,6 @@ jobs:
     if: ${{ !cancelled() && needs.merge-check.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    services:
-      postgres:
-        # ECR Public, not Docker Hub: see the test job's service (#220).
-        image: public.ecr.aws/docker/library/postgres:16
-        env:
-          POSTGRES_USER: notifier
-          POSTGRES_PASSWORD: notifier
-          # Deliberately its own database, and empty. Reusing the test job's
-          # would work until create_all ran first, then fail `upgrade head`
-          # on "relation already exists".
-          POSTGRES_DB: notifier_migrations_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U notifier"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     env:
       # No NOTIFIER_ALLOW_PROD_DB. alembic/env.py guards online mode (#233),
       # and this database's _test suffix passes it without the opt-in.
@@ -284,7 +267,22 @@ jobs:
         run: uv run ruff check .
       - name: ruff format --check
         run: uv run ruff format --check .
+      # Deliberately its own database, and empty. Reusing the test job's would
+      # work until create_all ran first, then fail `upgrade head` on "relation
+      # already exists".
+      - name: start Postgres
+        id: postgres
+        run: >-
+          bash "$GITHUB_WORKSPACE/scripts/ci_service.sh" --image postgres:16 --name postgres
+          --publish 5432:5432
+          --env POSTGRES_USER=notifier --env POSTGRES_PASSWORD=notifier
+          --env POSTGRES_DB=notifier_migrations_test
+          --health-cmd "pg_isready -h 127.0.0.1 -U notifier -d notifier_migrations_test"
       - name: Migrate an empty database from scratch
         run: uv run alembic upgrade head
       - name: Fail on model/migration drift
         run: uv run alembic check
+      # See the test job's last step.
+      - name: Postgres's log
+        if: ${{ !success() && steps.postgres.outcome == 'success' }}
+        run: docker logs postgres
