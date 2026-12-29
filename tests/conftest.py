@@ -19,10 +19,11 @@ from pathlib import Path
 import pytest
 from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import event
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy import event, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from src.api.deps import get_db_session
+from src.core import database
 from src.core.logging import AUDIT_SOCKET_ENV
 from src.core.models import ApiKey, Base, Tenant
 
@@ -160,6 +161,32 @@ async def test_engine():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
     await engine.dispose()
+
+
+@pytest.fixture
+async def engine_after_db_restart(test_engine) -> AsyncGenerator[AsyncEngine]:
+    """The API's own engine, its one pooled connection closed by the server (#266).
+
+    From ``get_engine()``, never ``create_async_engine``: the setting under
+    test is that engine's. The backend is ended from a second connection,
+    which leaves the pool what a Postgres restart leaves it: a connection it
+    believes in and the server has dropped.
+    """
+    database.reset_engine()
+    engine = database.get_engine()
+    try:
+        async with engine.connect() as conn:
+            pid = await conn.scalar(text("SELECT pg_backend_pid()"))
+        async with test_engine.connect() as other:
+            # The timeout makes it wait for the backend to be gone, and say so.
+            ended = await other.scalar(
+                text("SELECT pg_terminate_backend(:pid, 5000)"), {"pid": pid}
+            )
+        assert ended, f"backend {pid} was not terminated"
+        yield engine
+    finally:
+        await engine.dispose()
+        database.reset_engine()
 
 
 @pytest.fixture
