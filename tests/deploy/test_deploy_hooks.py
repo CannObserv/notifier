@@ -249,6 +249,28 @@ def test_a_service_that_dies_on_the_new_build_switches_back(harness):
     assert targets(harness) == before
 
 
+def test_a_build_never_proved_is_restarted_and_proved_by_the_next_deploy(harness):
+    """live can name a build its service doesn't run: --no-restart here, an
+    interrupted deploy on the host. The next plain deploy restarts and proves it,
+    and the mark the drift check alerts on goes (#267)."""
+    marks = [harness.root / f"{t}.unproved" for t in ("live", "dev")]
+    first = harness.build(harness.main[-1])
+    assert deploy(harness).returncode == 0
+    assert not any(m.is_symlink() for m in marks), "a verified deploy leaves no mark"
+
+    build = harness.build(harness.push())
+    assert deploy(harness, "--no-restart").returncode == 0
+    assert [m.readlink().name for m in marks] == [first, first], "the last build proved"
+
+    harness.reset_log()
+    result = deploy(harness)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert targets(harness) == [f"releases/{build}"] * 2
+    restarted = {c.split()[-1] for c in harness.calls() if "systemctl restart" in c}
+    assert restarted == {"notifier.service", "notifier-dev.service"}
+    assert not any(m.is_symlink() for m in marks)
+
+
 def test_a_release_carries_the_patching_skill_and_the_knob(harness):
     """The installed check runs both through /srv/notifier/live (#262)."""
     assert deploy(harness).returncode == 0

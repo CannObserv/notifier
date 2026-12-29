@@ -235,7 +235,13 @@ journalctl -t notifier-keys
 
 A deploy exits 0 when verified, 1 when it refused or switched back to a build
 that answers, and 4 when a target is left on one that doesn't: the message
-says what to run. It installs every `notifier*` unit that differs, so never
+says what to run. **Give it no short timeout:** cut off before its restart, it
+leaves the old process running and the target marked,
+`/srv/notifier/{live,dev}.unproved` (#267). An exit 4 or `--no-restart` can
+too. The next plain deploy then restarts and verifies that target, even on a
+build already live. `--verify <sha12>` clears a mark; never remove it by hand.
+
+A deploy installs every `notifier*` unit that differs, so never
 `sudo cp` one. It only names a host config that differs, and a unit the
 release no longer has: both are yours to change.
 
@@ -268,9 +274,14 @@ phases and how to read them: [reference/request-timing.md](reference/request-tim
 
 Hourly, `notifier-drift.timer` runs the live release's `scripts/deploy_drift.py`
 and checks in to co-status as `co-notifier-drift` (CannObserv/status#217). It
-alerts when merged code has waited over 8 h undeployed, or when a unit or host
-config differs from the live release. `missing` means the check isn't reporting,
-not that notifier is down.
+alerts when merged code has waited over 8 h undeployed, when a unit or host
+config differs from the live release, or (`unproved`, #267) while
+`live.unproved` stands. `missing` means the check isn't reporting, not that
+notifier is down.
+
+A new directory or script goes in `pyproject.toml`'s `runtime_paths` or its
+`not_run` (#259). **Don't deploy as the timer is due:** live is marked for the
+10 s or so it takes to verify, and a check then sends a false `unproved`.
 
 ```bash
 sudo journalctl -u notifier-drift -n 5      # "kind": the verdict; "checkin": 202
@@ -384,9 +395,8 @@ from its own `co-status` tenant. The `monitors` table was dropped in
 
 ## The VM split (#43, done)
 
-Notifier ran co-located on the `watcher` VM through v0, reached at
-`http://localhost:9000`. #43 moved it here and replaced that hop with the
-tailnet. The migration record — including the `pg_dump`/restore, the Fernet-key
+Notifier ran on the `watcher` VM through v0; #43 moved it here. The
+migration record — including the `pg_dump`/restore, the Fernet-key
 verification gate, and the rollback path — is in that issue.
 
 ## The memory reservation

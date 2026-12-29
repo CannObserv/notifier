@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# deploying-releases-core: version 2
-# deploying-releases-core-sha256: 02c9477efd221b696d6d2978d958219747cdcb1203f9a9901baaea639779d09c
+# deploying-releases-core: version 4
+# deploying-releases-core-sha256: d78f51e9846c31fdca8e4c586ba91bf35ec4d6f67b72a341b686c6565dcd1036
 #
 # The cohort's one release-deploy core (gregoryfoster/skills#372), installed by
 # deploying-releases' install.sh. Do not edit it here: configure it in
@@ -10,7 +10,7 @@
 #   scripts/deploy.sh --target <t> [<ref>]   one target, live or dev; dev also takes a commit on a pushed branch
 #   scripts/deploy.sh --skip-ci [<ref>]      without asking CI: an emergency, journaled
 #   scripts/deploy.sh --build-only [<ref>]   build releases/<sha12> and stop: nothing switched
-#   scripts/deploy.sh --no-restart [<ref>]   a first deploy or a cutover: switch and install units, restart nothing
+#   scripts/deploy.sh --no-restart [<ref>]   units not enabled yet: switch and install units, restart nothing
 #   scripts/deploy.sh --verify [<ref>]       restart and verify every unit of each target, as if its link moved
 #   scripts/deploy.sh --help
 #
@@ -28,20 +28,22 @@
 # A unit's target is its WorkingDirectory=: <root>/live is live, <root>/dev is
 # dev, and a repo with no dev unit has no dev target. Per target, dev first:
 #   0. preflight: not root, a checkout, the root root's alone, the lock
-#   1. resolve the commit; ask GitHub whether its CI passed (CI=github), a
-#      merge commit merge-check skipped on its pull request run's tested tree
+#   1. resolve the commit; ask GitHub whether its CI passed (CI=github, as
+#      CI_AUTH says), a merge commit merge-check skipped on its pull request
+#      run's tested tree
 #   2. build releases/<sha12> once (or reuse it): archive SERVICE_DIR, uv sync
 #      --locked through UV_WRAPPER, build_extra, REQUIRED_ARTIFACTS, the import
 #      probe, read-only, root's, REVISION last, post_build_check
 #   3. refuse a unit whose User= does not exist; pre_switch_check <target>
 #   4. migrate <target>, before the switch: migrations are expand-only
-#   5. switch the link (rename(2)); install the target's units that differ, one
-#      daemon-reload, each checked as loaded
+#   5. mark the target unproved, switch the link (rename(2)); install the
+#      target's units that differ, one daemon-reload, each checked as loaded
 #   6. restart each long-running unit that is enabled or active and runs the
 #      target; timers are never forced
 #   7. verify each unit this deploy changed: the verify hook, or, for a
 #      restarted unit it has no check for, its new process on the new release
-#   8. on failure, switch back, units too, restart, and prove the old build
+#   8. on failure, switch back, units too, restart, and prove the old build. A
+#      target neither proves stays marked, and the next deploy proves it
 #   9. verified: enable ENABLE_NEW units this deploy added; post_verify;
 #      compare host configs (never installed); prune to KEEP plus every link
 #
@@ -58,7 +60,7 @@ set -euo pipefail
 }
 
 # Line 2's version, which install.sh reads; held equal by the skill's tests.
-CORE_VERSION=2
+CORE_VERSION=4
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOKS="$SRC/scripts/deploy_hooks.sh"
 TAG=deploy
@@ -85,7 +87,7 @@ scripts/deploy.sh [<ref>]                every target the release's units run; <
 scripts/deploy.sh --target <t> [<ref>]   one target, live or dev; dev also takes a commit on a pushed branch
 scripts/deploy.sh --skip-ci [<ref>]      without asking CI: an emergency, journaled
 scripts/deploy.sh --build-only [<ref>]   build releases/<sha12> and stop: nothing switched
-scripts/deploy.sh --no-restart [<ref>]   a first deploy or a cutover: switch and install units, restart nothing
+scripts/deploy.sh --no-restart [<ref>]   units not enabled yet: switch and install units, restart nothing
 scripts/deploy.sh --verify [<ref>]       restart and verify every unit of each target, as if its link moved
 scripts/deploy.sh --help
 
@@ -206,7 +208,10 @@ case "$CI" in
   none) ;;
   *) die "CI=$CI in $HOOKS is github or none" ;;
 esac
-case "$CI_AUTH" in anonymous | gh) ;; *) die "CI_AUTH=$CI_AUTH in $HOOKS is anonymous or gh" ;; esac
+case "$CI_AUTH" in anonymous | gh | token) ;; *) die "CI_AUTH=$CI_AUTH in $HOOKS is anonymous, gh or token" ;; esac
+# CI_AUTH=token (#845): the gate's, below. Kept from every child from here on,
+# but git fetch, whose credential helper may be gh, which reads GH_TOKEN.
+[[ "$CI_AUTH" != token ]] || export -n DEPLOY_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN
 [[ "$SERVICE_DIR" != /* && "$SERVICE_DIR" != *..* ]] || die "SERVICE_DIR=$SERVICE_DIR must be a path inside the repo"
 
 # exedev builds, and root only takes the finished release. Built by root, uv
@@ -275,7 +280,7 @@ current=""
 done_targets=""
 interrupted() {
   trap - INT TERM HUP
-  local now
+  local now advice
   case "$stage" in
     "before the switch")
       [[ -n "$done_targets" ]] ||
@@ -286,8 +291,16 @@ interrupted() {
     "while pruning") note "interrupted while pruning; every target is verified" && exit 0 ;;
   esac
   now="$(readlink "$ROOT/$current" 2>/dev/null)" || now="nothing"
+  # The build the link names, which is the old one while switching back.
+  if [[ ! -f "$ROOT/releases/${now##*/}/REVISION" ]]; then
+    advice="Deploy again"
+  elif ((no_restart)); then
+    advice="Run it again: scripts/deploy.sh ${only_target:+--target $only_target }--no-restart ${now##*/}"
+  else
+    advice="Prove it: scripts/deploy.sh ${only_target:+--target $only_target }--verify ${now##*/}"
+  fi
   journal "interrupted on ${build:-?} $stage: $current -> $now, unverified"
-  dead "interrupted on ${build:-?} $stage: $current -> $now, unverified. Deploy again, or deploy" \
+  dead "interrupted on ${build:-?} $stage: $current -> $now, unverified. $advice, or deploy" \
     "the build it should run: scripts/deploy.sh <sha12> (journalctl -t $TAG -n 20)"
 }
 trap interrupted INT TERM HUP
@@ -297,14 +310,16 @@ trap interrupted INT TERM HUP
 # A hook runs in a subshell with errexit on, so a failing command in it is its
 # failure. Never as `hook ... || ...` or under an `if`: bash ignores errexit in
 # everything such a command runs, the subshell included, so callers read
-# HOOK_RC instead.
+# HOOK_RC instead. Its stdin is empty: verify is called in a loop that reads the
+# services still to verify from stdin, and a hook that drained it (systemd-run
+# --pipe, ssh) left them unverified (#910).
 HOOK_RC=0
 hook() { # <hook> [<arg>...]
   set +e
   (
     set -e
     "$@"
-  )
+  ) </dev/null
   HOOK_RC=$?
   set -e
   return 0
@@ -312,7 +327,43 @@ hook() { # <hook> [<arg>...]
 
 # --- which commit ------------------------------------------------------------
 
-git -C "$SRC" fetch --quiet --prune origin
+(
+  [[ "$CI_AUTH" != token ]] || export GH_TOKEN GITHUB_TOKEN
+  git -C "$SRC" fetch --quiet --prune origin
+)
+
+# CI_AUTH=token: DEPLOY_GITHUB_TOKEN, else GH_TOKEN, to a file curl reads the
+# header from, so it is never on a command line. Then each is unset, and the
+# value never copied to a variable: a hook's subshell would have that too. No
+# token is a refusal, never an anonymous request.
+# Not traced either: bash -x would print it.
+token_file=""
+token_var=""
+traced=0
+[[ $- != *x* ]] || traced=1
+{ set +x; } 2>/dev/null
+if [[ "$CI_AUTH" == token ]]; then
+  if [[ "$CI" == github ]] && ((!skip_ci)); then
+    if [[ -n "${DEPLOY_GITHUB_TOKEN:-}" ]]; then
+      token_var=DEPLOY_GITHUB_TOKEN
+    elif [[ -n "${GH_TOKEN:-}" ]]; then
+      token_var=GH_TOKEN
+    else
+      die "CI_AUTH=token in $HOOKS, and neither DEPLOY_GITHUB_TOKEN nor GH_TOKEN is set in this shell," \
+        "so GitHub was not asked about CI. Nothing was built. Set one (Actions: read on $GITHUB_REPO is enough)."
+    fi
+    # Printable, in one run: a stray CR or newline would end the header early. A
+    # glob, not =~, which would leave the token in BASH_REMATCH for every hook.
+    [[ "${!token_var}" != *[![:graph:]]* ]] ||
+      die "$token_var is not a token (a blank, a stray CR or a newline in it), so GitHub was not asked" \
+        "about CI. Nothing was built."
+    token_file="$work/github-auth"
+    (umask 077 && printf 'Authorization: Bearer %s\n' "${!token_var}" >"$token_file") ||
+      die "cannot write $token_file; nothing was built"
+  fi
+  unset DEPLOY_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN
+fi
+((!traced)) || set -x
 sha="$(git -C "$SRC" rev-parse --verify --quiet "${ref}^{commit}")" || die "cannot resolve $ref"
 on_main=0
 git -C "$SRC" merge-base --is-ancestor "$sha" origin/main && on_main=1
@@ -332,16 +383,46 @@ release="$ROOT/releases/$build"
 # release proves it was built, not that its CI passed; --skip-ci is the escape
 # when GitHub cannot answer.
 
+asked_as() { # how GitHub was asked, for the journal: never the token, only its variable
+  case "$CI_AUTH" in
+    token) echo "asked with $token_var" ;;
+    gh) echo "asked with gh's login" ;;
+    *) echo "asked anonymously" ;;
+  esac
+}
+
+# Which budget ran out, or that the token was refused: what a refusal is for.
+# GitHub's error body carries its status.
+why_refused() { # <message> <status>
+  if [[ "${1,,}" == *"secondary rate limit"* ]]; then
+    echo "That is a limit on bursts of requests: deploy again in a few minutes."
+  elif [[ "${1,,}" == *"rate limit"* ]]; then
+    case "$CI_AUTH" in
+      # Counted per account, so another of its tokens is no way out.
+      token) echo "That is the hourly budget of the account behind $token_var, all its tokens together: deploy again after it resets." ;;
+      anonymous)
+        echo "Anonymous requests share 60 an hour with every host behind the same outbound address:" \
+          "set CI_AUTH=token in $HOOKS, or deploy again after the reset."
+        ;;
+    esac
+  elif [[ "$CI_AUTH" == token && "$2" =~ ^(401|403)$ ]]; then
+    echo "That is $token_var itself: expired, revoked, or without Actions: read on $GITHUB_REPO. Replace it."
+  elif [[ "$CI_AUTH" == token && "$2" == 404 ]]; then
+    echo "Either $token_var cannot read $GITHUB_REPO, or it has no CI_WORKFLOW=$CI_WORKFLOW."
+  fi
+}
+
 github() { # <path under repos/<repo>/>: GitHub's JSON answer, or a refusal naming its message
-  local out rc=0
+  local out why rc=0 auth=()
   if [[ "$CI_AUTH" == gh ]]; then
     # A repo .env's fine-grained PAT gets 403 on Actions: gh's own login instead.
     out="$(env -u GH_TOKEN -u GITHUB_TOKEN gh api -H 'Accept: application/vnd.github+json' \
       "repos/$GITHUB_REPO/$1")" || rc=$?
   else
-    # Unauthenticated: a public repo, and 60 requests an hour per address
-    # covers a deploy's few. No token, so none to store.
-    out="$(curl -sS --fail-with-body --max-time 10 \
+    # anonymous: a public repo, and 60 requests an hour, which every host behind
+    # the same outbound address shares (#845). token: 5,000, its account's.
+    [[ -z "$token_file" ]] || auth=(-H "@$token_file")
+    out="$(curl -sS --fail-with-body --max-time 10 "${auth[@]}" \
       -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPO/$1")" || rc=$?
   fi
   if ((rc == 0)); then
@@ -352,8 +433,12 @@ github() { # <path under repos/<repo>/>: GitHub's JSON answer, or a refusal nami
     printf '%s\n' "$out"
     return
   fi
+  why="$(jq -r '.status // empty' <<<"$out" 2>/dev/null)" || why=""
   out="$(jq -r '.message // empty' <<<"$out" 2>/dev/null)" || out=""
-  die "GitHub did not answer about $build's CI.${out:+ GitHub says: $out}" \
+  why="$(why_refused "$out" "$why")"
+  # A cause with a remedy of its own: --skip-ci is not it.
+  [[ -z "$why" ]] || die "GitHub did not answer about $build's CI. GitHub says: ${out%.}. $why Nothing was built."
+  die "GitHub did not answer about $build's CI.${out:+ GitHub says: ${out%.}.}" \
     "Nothing was built; deploy again later, or pass --skip-ci."
 }
 
@@ -452,7 +537,7 @@ TREE_VERDICT='
 # the PR's head, has a pull_request run of CI_WORKFLOW from GITHUB_REPO (not a
 # fork), completed and green, whose jobs TREE_VERDICT accepts. The newest
 # TREE_CANDIDATES are read. One pass, no wait: merge-check could cite only a
-# run already finished. Anonymously, 1 + up to 3 of the 60 an hour.
+# run already finished. It costs 1 + up to 3 requests.
 # A jobs answer is one page of 100: a job past it, run or failed, would go
 # unseen, so a longer run is never evidence (CR 4568).
 one_page() { # <jobs answer> <whose> <push run url>
@@ -543,7 +628,7 @@ ci_gate() {
   if [[ "$conclusion" == success && "$skipped" == all* && -z "$missing" ]]; then
     one_page "$jobs" "the push run" "$url" || exit 1
     evidence="$(tested_tree "$url" "${skipped#all }")" || exit 1
-    say "CI passed for $build: $GATE_JOB skipped $(jq -r 'join(", ")' <<<"${skipped#all }"), tested by" \
+    say "CI passed for $build (GitHub $(asked_as)): $GATE_JOB skipped $(jq -r 'join(", ")' <<<"${skipped#all }"), tested by" \
       "$evidence. Run: $url"
     return
   fi
@@ -554,7 +639,7 @@ ci_gate() {
   # Cancelled is not a verdict, and has nothing to fix.
   [[ "$conclusion" != cancelled ]] || remedy="re-run it from its page (a re-run counts), or deploy a newer commit"
   [[ -z "$problems" ]] || die "CI did not pass for $build: $problems. Nothing was built; $remedy. Run: $url"
-  say "CI passed for $build: $url"
+  say "CI passed for $build (GitHub $(asked_as)): $url"
 }
 
 if ((skip_ci)); then
@@ -564,6 +649,10 @@ elif [[ "$CI" == none ]]; then
 else
   ci_gate
 fi
+# Before anything else runs, and not left to the exit trap: a deploy that can't
+# put units back keeps $work.
+[[ -z "$token_file" ]] || rm -f "$token_file" || die "cannot remove $token_file; nothing was built"
+token_file=""
 
 # --- the release -------------------------------------------------------------
 
@@ -677,7 +766,14 @@ release_of() { # <target>
   basename "$link"
 }
 
-linked_anywhere() { [[ "$(release_of live)" == "$build" || "$(release_of dev)" == "$build" ]]; }
+# Every build a target runs, or may still: a marked target's old process can
+# outlive the switch, and its last proved build is what a failure goes back to.
+linked_builds() {
+  local link
+  for link in live dev live.unproved dev.unproved; do release_of "$link"; done
+}
+
+linked_anywhere() { grep -qxF -- "$build" <<<"$(linked_builds)"; }
 
 # Why this release cannot be reused as it stands; nothing when it can.
 unusable() {
@@ -709,6 +805,39 @@ fi
 # Prune by last build or deploy, not first build.
 sudo -n touch "$release" || note "cannot touch $release; the prune may take it sooner"
 
+is_unit_name() { # <name>: one of this project's units
+  case "$1" in
+    "$PROJECT".service | "$PROJECT".timer | "$PROJECT"-*.service | "$PROJECT"-*.timer | "$PROJECT"@*.service) return 0 ;;
+  esac
+  return 1
+}
+
+# Each unit file in UNITS_DIR that is not the project's by name: nothing below
+# touches one, so a retrofit's would go on running the checkout unsaid (#841).
+# One the hooks list as a host config is compared, so it is not named. Said
+# before the switch, and by --build-only.
+note_skipped_units() {
+  local path name entry skipped=()
+  for path in "$release/$UNITS_DIR"/*; do
+    name="$(basename "$path")"
+    [[ -f "$path" ]] || continue
+    case "$name" in
+      *.service | *.timer | *.socket | *.path | *.target | *.mount | *.automount | *.swap | *.slice) ;;
+      *) continue ;;
+    esac
+    ! is_unit_name "$name" || continue
+    for entry in "${HOST_CONFIGS[@]}" "${DERIVED_CONFIGS[@]}"; do
+      [[ "${entry%%=*}" != "$name" ]] || continue 2
+    done
+    skipped+=("$name")
+  done
+  ((${#skipped[@]})) || return 0
+  note "not $PROJECT's units by name, so never installed, restarted or verified: ${skipped[*]}." \
+    "Only services and timers named $PROJECT or $PROJECT-*, and $PROJECT@*.service, are. Rename one the" \
+    "deploy should handle; install any other by hand, and list it in HOST_CONFIGS."
+}
+note_skipped_units
+
 if ((build_only)); then
   say "built $build (--build-only); live stays on $(readlink "$ROOT/live" 2>/dev/null || echo nothing)"
   note "nothing switched, installed or pruned. It runs from $release; a deploy of $build reuses it"
@@ -716,13 +845,6 @@ if ((build_only)); then
 fi
 
 # --- units -------------------------------------------------------------------
-
-is_unit_name() { # <name>: one of this project's units
-  case "$1" in
-    "$PROJECT".service | "$PROJECT".timer | "$PROJECT"-*.service | "$PROJECT"-*.timer | "$PROJECT"@*.service) return 0 ;;
-  esac
-  return 1
-}
 
 units_of() { # the release's units, by name
   local path name
@@ -788,6 +910,27 @@ enabled_when_verified() { # <unit>: one of ENABLE_NEW
   return 1
 }
 
+# Whether a unit has anything to enable. Without an [Install] section `systemctl
+# enable --now` exits 0, enables nothing, and starts it once (#844).
+can_enable() { # <installed unit>
+  [[ "$1" != *@.* ]] && grep -Eq '^\[Install\]' "$UNIT_DIR/$1" 2>/dev/null
+}
+
+# Whether a service is its timer's to start: a sibling timer is installed, and
+# it is a oneshot or has nothing of its own to enable.
+run_by_timer() { # <installed service>
+  [[ "$1" == *.service && "$1" != *@.service && -f "$UNIT_DIR/${1%.service}.timer" ]] || return 1
+  [[ "$(unit_type "$1")" == oneshot ]] || ! can_enable "$1"
+}
+
+# The target's units whose copies in a directory differ, or are not there.
+units_unlike() { # <target> <directory>
+  local name
+  while read -r name; do
+    cmp -s "$release/$UNITS_DIR/$name" "$2/$name" || echo "$name"
+  done < <(units_for "$1")
+}
+
 # Installs the target's units that differ from their installed copies, after
 # keeping each copy aside for restore_units. One daemon-reload, a changed timer
 # try-restarted so it re-arms, and each installed service checked as systemd
@@ -803,7 +946,6 @@ install_units() { # <target>
   }
   while read -r name; do
     unit="$UNIT_DIR/$name"
-    cmp -s "$release/$UNITS_DIR/$name" "$unit" && continue
     if [[ -e "$unit" ]]; then
       cp "$unit" "$work/$t/units/$name" || {
         note "cannot keep $unit aside; not installing it"
@@ -819,7 +961,7 @@ install_units() { # <target>
       note "installing $name in $UNIT_DIR failed"
       return 1
     }
-  done < <(units_for "$t")
+  done < <(units_unlike "$t" "$UNIT_DIR")
   ((${#changed[@]} + ${#added[@]})) || return 0
   sudo -n systemctl daemon-reload || {
     note "systemctl daemon-reload failed"
@@ -851,9 +993,17 @@ install_units() { # <target>
   for name in "${added[@]}"; do list+=" $name (new)"; done
   say "units installed from $build for $t: ${list# }"
   for name in "${added[@]}"; do
-    if enabled_when_verified "$name"; then
+    if enabled_when_verified "$name" && ((!no_restart)); then
       note "$name is new here: enabled once this deploy verifies"
-    elif ! enabled_when_verified "${name%.service}.timer"; then
+    elif enabled_when_verified "$name"; then
+      # Nor does the --verify after it, which adds no unit.
+      note "$name is new here, and --no-restart enables nothing: sudo systemctl enable --now $name"
+    elif run_by_timer "$name"; then
+      # Its timer is the unit to enable, and has its own line.
+      continue
+    elif ! can_enable "$name"; then
+      note "$name is new here, with nothing to enable: a unit, a hook or an operator starts it"
+    else
       note "$name is new here and not enabled. If it should run: sudo systemctl enable --now $name"
     fi
   done
@@ -912,6 +1062,41 @@ served_build() { # <dir or link target>
 
 swap() { # <link> <target>: rename(2) over the old link, so there is never no link
   sudo -n ln -sfn "$2" "$1.new" && sudo -n mv -Tf "$1.new" "$1"
+}
+
+# <root>/<target>.unproved (#909): a link to the last build proved there, or to
+# "none". It is written before a deploy changes or restarts anything, and removed
+# once the target verifies, on the new build or on the old one switched back to.
+# While it exists the target is unproved, whatever its own link names, so the
+# next deploy restarts and verifies it. An interrupt, a failed --verify, a switch
+# back that does not answer and --no-restart each leave one. Never written over:
+# what it names was proved, and what the link names since was not.
+marked_here=0
+mark_unproved() { # <target>
+  marked_here=0
+  [[ ! -L "$ROOT/$1.unproved" ]] || return 0
+  swap "$ROOT/$1.unproved" "${previous_link[$1]:-none}" || return 1
+  marked_here=1
+}
+
+unmark() { # <target>
+  [[ -L "$ROOT/$1.unproved" ]] || return 0
+  sudo -n rm -f "$ROOT/$1.unproved" ||
+    note "cannot remove $ROOT/$1.unproved: the next deploy restarts and verifies $1 again"
+}
+
+# Everything is as this run found it, and nothing was restarted: a marker an
+# earlier run left still holds.
+unmark_if_ours() { # <target>
+  ((!marked_here)) || unmark "$1"
+}
+
+# The last build proved on a target marked before this run, when that is another
+# one and still a whole release.
+last_proved() { # <target>
+  local old="${unproved[$1]##*/}"
+  [[ -n "$old" && "$old" != "$build" && -f "$ROOT/releases/$old/REVISION" ]] && echo "$old"
+  return 0
 }
 
 # --- verification ------------------------------------------------------------
@@ -1059,13 +1244,17 @@ require_active_timer() { # <timer>
 }
 
 # The services this deploy changed for a target: each whose unit or timer it
-# installed, and, when the link moved, each that runs the target.
+# installed, or an earlier deploy that proved nothing did; and, when the link
+# moved, each that runs the target.
 changed_services() { # <target> <moved>
   local name path
   {
     while read -r name; do
       [[ -n "$name" && "$name" != *@.service ]] && echo "${name%.*}.service"
-    done < <(units_touched "$1")
+    done < <(
+      units_touched "$1"
+      cat "$work/$1/units.unproved" 2>/dev/null
+    )
     if (($2)); then
       for path in "$UNIT_DIR/$PROJECT".service "$UNIT_DIR/$PROJECT"-*.service; do
         [[ -f "$path" && "$path" != *@.service ]] || continue
@@ -1078,12 +1267,20 @@ changed_services() { # <target> <moved>
 # Whether a changed service is meant to run now: a long-running one enabled or
 # active; a oneshot whose timer is active, or that has no timer. One that is
 # not is installed, named, and neither restarted nor verified (provisioner).
+# A service active and never enabled is neither once it dies on the new build: so
+# also one this run restarted and, on a target marked unproved, one that is not
+# plainly inactive (failed, or between restarts).
 meant_to_run() { # <service>
-  local timer="${1%.service}.timer"
+  local timer="${1%.service}.timer" state
   if [[ "$(unit_type "$1")" == oneshot ]]; then
     [[ ! -f "$UNIT_DIR/$timer" ]] || systemctl is-active --quiet "$timer"
+  elif systemctl is-enabled --quiet "$1" 2>/dev/null || systemctl is-active --quiet "$1" ||
+    [[ -f "$work/pid.$1" ]]; then
+    return 0
   else
-    systemctl is-enabled --quiet "$1" 2>/dev/null || systemctl is-active --quiet "$1"
+    [[ -n "${unproved[$current]}" ]] || return 1
+    state="$(systemctl show -p ActiveState --value "$1" 2>/dev/null)" || state=""
+    [[ -n "$state" && "$state" != inactive ]]
   fi
 }
 
@@ -1110,6 +1307,24 @@ restart_target() { # <target> <moved>
   done < <(changed_services "$1" "$2")
 }
 
+# A changed service that is not meant to run: which unit would start it (its
+# timer, for a oneshot), and whose move that is.
+note_not_run() { # <target> <service>
+  local unit="$2" why="$2 is installed but not enabled: not verified."
+  if [[ "$(unit_type "$2")" == oneshot ]]; then
+    unit="${2%.service}.timer"
+    why="$2 is installed but its timer is not active: not verified."
+  fi
+  if ! enabled_when_verified "$unit"; then
+    note "$why Enabling it is a decision: sudo systemctl enable --now $unit"
+  elif grep -qxF -- "$unit" "$work/$1/units.added" 2>/dev/null; then
+    note "$why This deploy enables $unit once it verifies"
+  else
+    note "$why ENABLE_NEW enables only a unit the deploy adds, and $unit was here already:" \
+      "sudo systemctl enable --now $unit"
+  fi
+}
+
 # Each changed service against what its own unit runs. Sets VERIFY_OK.
 VERIFY_OK=1
 verify_target() { # <target> <moved>
@@ -1119,8 +1334,7 @@ verify_target() { # <target> <moved>
     [[ -n "$svc" && -f "$UNIT_DIR/$svc" ]] || continue
     any=1
     if ! meant_to_run "$svc"; then
-      note "$svc is installed but not enabled (or its timer is not active): not verified." \
-        "Enabling it is a decision: sudo systemctl enable --now $svc"
+      note_not_run "$1" "$svc"
       continue
     fi
     want="$(expected_of "$svc")"
@@ -1176,7 +1390,8 @@ check_users() {
 # --- after a verified deploy -------------------------------------------------
 
 # Each ENABLE_NEW unit this deploy added is enabled once the deploy verifies.
-# One installed before is never enabled again: an operator's disable sticks.
+# One installed before is never enabled again: an operator's disable sticks, and
+# note_not_run says whose move it is.
 # A failure is a note.
 enable_new_units() { # <target>
   local name
@@ -1184,6 +1399,11 @@ enable_new_units() { # <target>
   while read -r name; do
     enabled_when_verified "$name" || continue
     if sudo -n systemctl enable --now "$name"; then
+      # Exit 0 without an [Install] section too, having only started it (#844).
+      if ! can_enable "$name"; then
+        say "$name started once, with nothing to enable. In ENABLE_NEW, name ${name%.service}.timer if a timer runs it"
+        continue
+      fi
       say "$name enabled; its first run: journalctl -u ${name%.timer} -n 5"
     else
       note "systemctl enable --now $name failed; enable it by hand"
@@ -1194,13 +1414,19 @@ enable_new_units() { # <target>
 # This project's installed units that the release no longer has. A deploy never
 # removes one; retiring a unit is the operator's.
 note_units_not_in_release() {
-  local path name
+  local path name said
   for path in "$UNIT_DIR"/*; do
     name="$(basename "$path")"
     if [[ ! -f "$path" ]] || ! is_unit_name "$name"; then continue; fi
     [[ -f "$release/$UNITS_DIR/$name" ]] && continue
-    note "$name is installed but not in $build's $UNITS_DIR/; it keeps running. If it should not:" \
-      "sudo systemctl disable --now $name"
+    said="$name is installed but not in $build's $UNITS_DIR/"
+    if [[ "$name" == *@.* ]]; then
+      note "$said. A template runs nothing by itself: once no unit names it, sudo rm $UNIT_DIR/$name"
+    elif run_by_timer "$name"; then
+      note "$said; ${name%.service}.timer runs it"
+    else
+      note "$said; it keeps running. If it should not: sudo systemctl disable --now $name"
+    fi
   done
   return 0
 }
@@ -1235,10 +1461,11 @@ compare_host_configs() { # <previous link of the last target>
 
 check_users
 
-declare -A previous_link previous
+declare -A previous_link previous unproved
 for t in "${targets[@]}"; do
   previous_link[$t]="$(readlink "$ROOT/$t" 2>/dev/null || true)"
   previous[$t]="$(release_of "$t")"
+  unproved[$t]="$(readlink "$ROOT/$t.unproved" 2>/dev/null || true)"
 done
 
 for t in "${targets[@]}"; do
@@ -1258,10 +1485,25 @@ for t in "${targets[@]}"; do
   link="$ROOT/$t"
   moved=1
   # --verify: every unit of the target restarted and proved, as if the link
-  # moved; how a cutover proves what --no-restart switched.
-  [[ -n "${previous_link[$t]}" && "${previous[$t]}" == "$build" ]] && ((!force_verify)) && moved=0
+  # moved; how a cutover proves what --no-restart switched. A target marked
+  # unproved is the same without the flag.
+  [[ -n "${previous_link[$t]}" && "${previous[$t]}" == "$build" ]] && ((!force_verify)) &&
+    [[ -z "${unproved[$t]}" ]] && moved=0
+  if [[ -n "${unproved[$t]}" ]]; then
+    { mkdir -p "$work/$t" &&
+      units_unlike "$t" "$ROOT/releases/${unproved[$t]##*/}/$UNITS_DIR" >"$work/$t/units.unproved"; } ||
+      die "cannot list the units $t's last deploy left unproved in $work/$t; nothing switched for $t"
+    [[ "${previous[$t]}" != "$build" ]] || ((no_restart)) ||
+      note "$t is already on $build, but was never proved there: restarting and verifying it"
+  fi
   stage="while switching"
-  swap "$link" "releases/$build" || die "cannot switch $t to $build (sudo ln, mv); nothing switched"
+  if ((moved)) || [[ -n "$(units_unlike "$t" "$UNIT_DIR")" ]]; then
+    mark_unproved "$t" || die "cannot mark $t unproved ($link.unproved: sudo ln, mv); nothing switched for $t"
+  fi
+  swap "$link" "releases/$build" || {
+    unmark_if_ours "$t"
+    die "cannot switch $t to $build (sudo ln, mv); nothing switched"
+  }
   stage="after the switch, installing units and verifying"
   journal "$t -> $build (was ${previous_link[$t]:-nothing})"
   units_ok=1
@@ -1272,6 +1514,8 @@ for t in "${targets[@]}"; do
     keep_units=""
     if ((units_ok)); then
       say "$t is on $build (--no-restart): nothing restarted or verified. Enable its units, then: scripts/deploy.sh --verify $build"
+      [[ ! -L "$link.unproved" ]] ||
+        note "$t stays marked unproved: the next deploy restarts and verifies it, --verify or not"
       done_targets+=" $t (--no-restart, unverified)"
       continue
     fi
@@ -1289,36 +1533,49 @@ for t in "${targets[@]}"; do
 
   if ((VERIFY_OK)); then
     keep_units=""
+    unmark "$t"
     say "$t is on $build"
     done_targets+=" $t (verified)"
     continue
   fi
 
   stage="while switching back"
-  if [[ -z "${previous_link[$t]}" ]]; then
+  back_to="${previous_link[$t]}"
+  # Already on the build: back to the last one proved here, if its units are
+  # these. The units it ran under are gone with the run that replaced them, so
+  # across a changed one the way back is a deploy of that build.
+  proved="$(last_proved "$t")"
+  if [[ "${previous[$t]}" == "$build" && -n "$proved" ]] && ((!no_restart)) &&
+    [[ ! -s "$work/$t/units.unproved" ]]; then
+    back_to="releases/$proved"
+  fi
+  if [[ -z "$back_to" ]]; then
     # A first deploy: there was no link, so restoring it exactly is removing it.
     sudo -n rm -f "$link" || note "removing $link failed"
     back="there was no previous release, so removed $t and put back the units it replaced"
-  elif [[ "${previous[$t]}" == "$build" ]]; then
+  elif [[ "${back_to##*/}" == "$build" ]]; then
     # The link never moved, so the units are all that changed. None replaced
-    # is --verify proving the build already live: nothing to switch back to.
+    # is a build already live being proved: nothing to switch back to.
     if [[ -z "$(units_touched "$t")" ]]; then
-      journal "$t failed --verify on $build, which it already ran; nothing to switch back to"
-      dead "$t failed on $build, which it was already running, and there is nothing to switch back to:" \
-        "it is NOT answering. Deploy the build it should run: scripts/deploy.sh <sha12>"
+      journal "$t failed its verify on $build, which it was already on; nothing to switch back to"
+      dead "$t failed on $build, which it was already on, and there is nothing to switch back to:" \
+        "it is NOT answering. Deploy the build it should run: scripts/deploy.sh" \
+        "${proved:-<sha12>}${proved:+ (the last one proved here, under units of its own)}"
     fi
     back="put back the units it replaced, on $build"
   else
-    back="switched $t back to $(served_build "${previous_link[$t]}")"
-    if ! swap "$link" "${previous_link[$t]}"; then
-      journal "$t failed on $build; switching it back to ${previous_link[$t]} failed"
-      dead "$t failed on $build, and switching it back to ${previous_link[$t]} failed (sudo ln, mv):" \
-        "$t still runs $build. sudo ln -sfn ${previous_link[$t]} $link.new && sudo mv -Tf $link.new $link"
+    back="switched $t back to $(served_build "$back_to")"
+    [[ "$back_to" == "${previous_link[$t]}" ]] || back+=", the last build proved there"
+    if ! swap "$link" "$back_to"; then
+      journal "$t failed on $build; switching it back to $back_to failed"
+      dead "$t failed on $build, and switching it back to $back_to failed (sudo ln, mv):" \
+        "$t still runs $build. sudo ln -sfn $back_to $link.new && sudo mv -Tf $link.new $link"
     fi
   fi
   restore_units "$t"
   keep_units=""
   if ((no_restart)); then
+    unmark_if_ours "$t"
     journal "$t failed on $build (--no-restart); $back"
     die "$t failed on $build; $back. Nothing was restarted (--no-restart)"
   fi
@@ -1332,10 +1589,13 @@ for t in "${targets[@]}"; do
     verify_target "$t" 1
   fi
   if ((VERIFY_OK)); then
+    unmark "$t"
     journal "$t rolled back after $build failed: $back"
     die "$t failed on $build; $back, which is answering"
   fi
   journal "$t failed on $build; $back, which is NOT answering"
+  [[ -z "$proved" || "$proved" == "${back_to##*/}" ]] ||
+    back+=" (the last one proved here is $proved: scripts/deploy.sh $proved)"
   dead "$t failed on $build; $back, which is NOT answering: journalctl -t $TAG -n 20"
 done
 
@@ -1348,15 +1608,20 @@ if ((!no_restart)); then
   done
 fi
 note_units_not_in_release
-compare_host_configs "${previous_link[$last_target]}"
+# The run that switched to a build proved only now never got here to compare.
+compare_with="${previous_link[$last_target]}"
+[[ -z "$(last_proved "$last_target")" || "${previous[$last_target]}" != "$build" ]] ||
+  compare_with="releases/$(last_proved "$last_target")"
+compare_host_configs "$compare_with"
 
 # --- prune -------------------------------------------------------------------
 #
-# KEEP releases besides the ones the links name: they are left out of the count,
-# never only out of the deletion. Newest first by last build or deploy. The
-# release each target replaced is kept anyway: it is what a rollback deploys.
-spare=" $(release_of live) $(release_of dev) "
-for t in "${targets[@]}"; do spare+=" ${previous[$t]} "; done
+# KEEP releases besides the ones the links and markers name: they are left out
+# of the count, never only out of the deletion. Newest first by last build or
+# deploy. The release each target replaced is kept anyway, and the one proved
+# before it: a rollback deploys one or the other.
+spare=" $(linked_builds | tr '\n' ' ') "
+for t in "${targets[@]}"; do spare+=" ${previous[$t]} ${unproved[$t]##*/} "; done
 count=0
 # Release names are 12 hex characters, so ls's listing parses safely.
 # shellcheck disable=SC2012
