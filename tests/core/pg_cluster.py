@@ -5,7 +5,7 @@ Its own, not ``TEST_DATABASE_URL``'s, for three reasons:
 - The rehearsal creates databases and roles, and this host's test role may do
   neither.
 - ``pg_restore`` must not be newer than the server it loads into, and CI's
-  runner ships a newer client than its ``postgres:16`` service. Here the
+  runner ships a newer client than its ``postgres:16`` container. Here the
   server and the client come from one directory, whatever the major.
 - It runs the real role SQL as a superuser, against nothing that matters.
 
