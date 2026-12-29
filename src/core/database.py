@@ -42,7 +42,10 @@ def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         url = get_database_url()
-        _engine = create_async_engine(url, echo=False)
+        # Test each pooled connection as it is taken. A Postgres restart closes
+        # them all, and without this the next request, a caller's one dispatch
+        # perhaps, fails on the first (#266). Under 1 ms a dispatch.
+        _engine = create_async_engine(url, echo=False, pool_pre_ping=True)
         logger.info("database engine created", extra={"url": url.split("@")[-1]})
     return _engine
 
