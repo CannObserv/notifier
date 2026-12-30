@@ -258,8 +258,10 @@ not ask for (earlyoom, a crash) logs `Scheduled restart job` and bumps
 the unit parks failed.
 
 These are PID 1's lines, journaled only while
-`systemd-analyze get-log-target` reads `journal-or-kmsg` (#145). A runtime
-`systemctl log-target` blocks the drop-in until boot:
+`systemd-analyze get-log-target` reads `journal` or `journal-or-kmsg`. A boot
+reads `journal` until its first `daemon-reload` (#269), then `journal-or-kmsg`,
+from our drop-in (#145). A runtime `systemctl log-target` blocks the drop-in
+until boot, so `journal` after a reload means one is set. To clear it:
 `sudo kill -s RTMIN+26 1`, then `sudo systemctl daemon-reload` until
 `get-log-target` reads `journal-or-kmsg`.
 
@@ -434,27 +436,17 @@ all six such files.
 
 ### The sibling directories are link stubs, not clones
 
-Established in #63. `../archiver`, `../broker`, `../replicator` and `../watcher`
-**do exist on this host**, each holding only a `.socraticode.json` and a README — no source code.
-They are not checkouts and must not be turned into any.
+`../archiver`, `../broker`, `../replicator` and `../watcher` **do exist on this
+host** (#63), each holding only a `.socraticode.json` and a README. The content
+comes from Qdrant, where each sibling indexes *itself* from its own VM. Why a
+stub is enough: [reference/shared-store.md](reference/shared-store.md#cross-repo-search).
 
-SocratiCode uses a linked project's path for exactly two things:
-`effectiveBaseProjectId(path)` to name the collection and `path.basename(path)`
-as a display label. The searchable content comes wholly from Qdrant, where each
-sibling indexes *itself* from its own VM. So a stub is sufficient to resolve a
-sibling's collection, and is safer than a clone: #57 D11 allows one host per
-`projectId` (the index lock is host-local, so a shared store gives two hosts
-nothing to contend on), and a directory with no source cannot be re-indexed by
-anything running here.
+Two rules. Breaking either fails silently:
 
-Two failure modes, both silent:
-
-- **Do not `git clone` over a stub.** A real checkout carries that repo's own
-  `.socraticode.json`, so if it ever changes its `projectId` the stale clone
-  resolves to the old collection with nothing reported.
-- **Do not delete one.** `loadLinkedProjects` filters on `fs.existsSync` with
-  no warning, so a removed directory makes that sibling vanish from cross-repo
-  search silently.
+- **Do not `git clone` over a stub.** #57 D11 allows one host per `projectId`,
+  and a clone could be re-indexed from here. It would also keep resolving to
+  the old collection if that repo ever changed its `projectId`.
+- **Do not delete one.** That sibling would vanish from cross-repo search.
 
 Each stub's README carries this reasoning locally. Verify linking with a
 cross-repo search (`codebase_search` with `includeLinked: true` — it is the

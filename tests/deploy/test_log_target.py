@@ -36,6 +36,10 @@ INSTALLED = Path("/etc/systemd/system.conf.d") / NAME
 #: filename order across every ``system.conf.d``, and the last one wins.
 IMAGE_DROPIN = "container-overrides.conf"
 TARGET = "journal-or-kmsg"
+#: The running targets that keep PID 1's lines in the journal. ``journal`` is
+#: how systemd reports exe-init's ``--log-target=syslog``, so it is what a boot
+#: reads until its first reload applies the drop-in (#269).
+HEALTHY_READINGS = frozenset({"journal", TARGET})
 
 #: sha256 of ``image/rootfs/etc/systemd/system.conf.d/zz-cannobserv-log-target.conf``
 #: in CannObserv/provisioner at ``14597bc2``. A local edit, even to the
@@ -55,6 +59,11 @@ def _directives(text: str) -> list[str]:
         for ln in text.splitlines()
         if ln.strip() and not ln.strip().startswith(("#", ";"))
     ]
+
+
+def _reaches_journal(reading: str) -> bool:
+    """Whether PID 1's lines reach the journal at this running target."""
+    return reading in HEALTHY_READINGS
 
 
 def _installed() -> str:
@@ -81,6 +90,18 @@ def test_installed_copy_matches_tracked() -> None:
     assert _installed() == DROPIN.read_text()
 
 
+@pytest.mark.parametrize("reading", ["journal", "journal-or-kmsg"])
+def test_healthy_readings_are_accepted(reading: str) -> None:
+    """Both are normal: a boot reads the first until its first reload (#269)."""
+    assert _reaches_journal(reading)
+
+
+@pytest.mark.parametrize("reading", ["console", "kmsg", "null", ""])
+def test_any_other_reading_is_refused(reading: str) -> None:
+    """``console`` above all: it is what the image's drop-in sets (#145)."""
+    assert not _reaches_journal(reading)
+
+
 @live_host_only
 def test_live_config_chain_ends_on_journal() -> None:
     """``cat-config`` prints the chain in systemd's own order, so a later
@@ -99,9 +120,12 @@ def test_live_config_chain_ends_on_journal() -> None:
 @live_host_only
 def test_live_log_target_is_journal() -> None:
     """The running target, which the chain alone cannot show: a runtime
-    ``systemctl log-target`` holds across every reload until boot. This reads
-    the same while such an override names ``journal-or-kmsg``, so it proves
-    the drop-in took only once the override is cleared (#145)."""
+    ``systemctl log-target`` holds across every reload until boot (#145).
+
+    ``journal-or-kmsg`` proves the drop-in took, once any such override is
+    cleared. ``journal`` proves only that PID 1's lines reach the journal: a
+    boot reads it until the first reload (#269). The drop-in itself is
+    ``test_live_config_chain_ends_on_journal``'s to prove."""
     _installed()
     live = subprocess.run(
         ["systemd-analyze", "get-log-target"],
@@ -109,4 +133,4 @@ def test_live_log_target_is_journal() -> None:
         text=True,
         check=True,
     ).stdout.strip()
-    assert live == TARGET
+    assert _reaches_journal(live), f"PID 1's log target reads {live!r}"
