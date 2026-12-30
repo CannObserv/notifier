@@ -260,8 +260,9 @@ the unit parks failed.
 These are PID 1's lines, journaled only while
 `systemd-analyze get-log-target` reads `journal` or `journal-or-kmsg`. A boot
 reads `journal` until its first `daemon-reload` (#269), then `journal-or-kmsg`,
-from our drop-in (#145). A runtime `systemctl log-target` blocks the drop-in
-until boot, so `journal` after a reload means one is set. To clear it:
+from our drop-in (#145). Any other value after a reload means the drop-in is
+missing or outranked, or a runtime `systemctl log-target` is blocking it until
+boot. To clear that:
 `sudo kill -s RTMIN+26 1`, then `sudo systemctl daemon-reload` until
 `get-log-target` reads `journal-or-kmsg`.
 
