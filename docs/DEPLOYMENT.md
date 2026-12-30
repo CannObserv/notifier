@@ -437,9 +437,9 @@ all six such files.
 ### The sibling directories are link stubs, not clones
 
 `../archiver`, `../broker`, `../replicator` and `../watcher` **do exist on this
-host** (#63), each holding only a `.socraticode.json` and a README. The content
-comes from Qdrant, where each sibling indexes *itself* from its own VM. Why a
-stub is enough: [reference/shared-store.md](reference/shared-store.md#cross-repo-search).
+host** (#63), each holding only a `.socraticode.json`. The content comes from
+Qdrant, where each sibling indexes *itself* from its own VM. Why a stub is
+enough: [reference/shared-store.md](reference/shared-store.md#cross-repo-search).
 
 Two rules. Breaking either fails silently:
 
@@ -448,7 +448,7 @@ Two rules. Breaking either fails silently:
   the old collection if that repo ever changed its `projectId`.
 - **Do not delete one.** That sibling would vanish from cross-repo search.
 
-Each stub's README carries this reasoning locally. Verify linking with a
+Verify linking with a
 cross-repo search (`codebase_search` with `includeLinked: true` — it is the
 only tool that reaches them); results are tagged with the project name. The
 daily health hook reports configured-vs-resolved, which is what catches a stub
