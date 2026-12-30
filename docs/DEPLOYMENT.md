@@ -280,8 +280,8 @@ config differs from the live release, or (`unproved`, #267) while
 notifier is down.
 
 A new directory or script goes in `pyproject.toml`'s `runtime_paths` or its
-`not_run` (#259). **Don't deploy as the timer is due:** live is marked for the
-10 s or so it takes to verify, and a check then sends a false `unproved`.
+`not_run` (#259). A deploy marks live while it verifies, and raises nothing: the
+check skips the host while a deploy holds its lock.
 
 ```bash
 sudo journalctl -u notifier-drift -n 5      # "kind": the verdict; "checkin": 202
