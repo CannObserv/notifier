@@ -54,7 +54,7 @@ collection and `path.basename(path)` as a display label — and
 `searchMultipleCollections` receives only `{name, label}`. No path reaches the
 query; content comes wholly from Qdrant. So all four siblings on this VM —
 `../archiver`, `../broker`, `../replicator`, `../watcher` — each hold one
-`.socraticode.json` naming a `projectId`, plus a README saying why.
+`.socraticode.json` naming a `projectId`, and nothing else.
 
 A stub is also what keeps each sibling indexed from its own VM (#63): a clone
 here could be re-indexed by anything running on this host, and D11's lock is
