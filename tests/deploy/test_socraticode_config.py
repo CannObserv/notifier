@@ -1,4 +1,4 @@
-"""Drift tests for .socraticode.json and the two SocratiCode namespace guards.
+"""Drift tests for .socraticode.json, the namespace guards and the artifact manifest.
 
 `.socraticode.json` is what makes this repo's Qdrant collections addressable by
 name instead of by a hash of wherever the working tree happens to sit. Without
@@ -10,9 +10,14 @@ on the linking host's directory layout.
 The guards below are the NOTIFIER_BIND_HOST rule applied to the shared store:
 both variables widen or fragment the cohort's namespace while every health
 check stays green. See CannObserv/index's design record, D0/D12.
+
+`.socraticodecontextartifacts.json` describes each context artifact in prose
+that `codebase_context` prints as is. Its unit names are held to `deploy/`, both
+ways (#247).
 """
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -21,6 +26,22 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG = REPO_ROOT / ".socraticode.json"
+ARTIFACTS = REPO_ROOT / ".socraticodecontextartifacts.json"
+
+#: Every unit this repo ships, by file name.
+SHIPPED_UNITS = {
+    path.name
+    for path in (REPO_ROOT / "deploy").glob("notifier*")
+    if path.suffix in {".service", ".timer"}
+}
+
+#: A unit name in prose: `notifier.service`, `notifier-drift.timer`, or a bare
+#: `notifier-drift`. A lone `notifier` is the service, the host or a path, so it
+#: counts only with a suffix. The lookbehind leaves out names that merely
+#: contain one: `99-notifier-memory.conf`, `co-gcs-notifier-backup`.
+UNIT_NAME = re.compile(
+    r"(?<![\w-])notifier(?:(?:-[a-z0-9]+)*\.(?:service|timer)\b|(?:-[a-z0-9]+)+)"
+)
 
 #: Upstream's own validator: config.js assertValidProjectId rejects anything else.
 PROJECT_ID_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
@@ -223,3 +244,86 @@ def test_namespace_guard_failure_does_not_disclose_the_file(tmp_path):
     )
     disclosed = secret in output
     assert not disclosed, "the guard's failure output contains the file's contents"
+
+
+def _expand_braces(word: str) -> list[str]:
+    """Every word the shell would make of `a{b,c}d`: `abd`, `acd`."""
+    group = re.search(r"\{([^{}]*,[^{}]*)\}", word)
+    if not group:
+        return [word]
+    head, tail = word[: group.start()], word[group.end() :]
+    return [
+        expanded
+        for option in group[1].split(",")
+        for expanded in _expand_braces(f"{head}{option}{tail}")
+    ]
+
+
+def _units_named(description: str) -> set[str]:
+    """The unit names in a description; a bare name stays without its suffix."""
+    words = [name for word in description.split() for name in _expand_braces(word)]
+    return set(UNIT_NAME.findall(" ".join(words)))
+
+
+def _is_shipped(name: str) -> bool:
+    if name.endswith((".service", ".timer")):
+        return name in SHIPPED_UNITS
+    return bool({f"{name}.service", f"{name}.timer"} & SHIPPED_UNITS)
+
+
+@pytest.fixture(scope="module")
+def descriptions() -> dict[str, str]:
+    artifacts = json.loads(ARTIFACTS.read_text())["artifacts"]
+    return {artifact["name"]: artifact["description"] for artifact in artifacts}
+
+
+@pytest.mark.parametrize(
+    ("text", "named"),
+    [
+        # The wording that went stale in #83: a brace form with no suffix.
+        ("the notifier-sweep{,-dev} timer/service pairs", {"notifier-sweep", "notifier-sweep-dev"}),
+        (
+            "notifier-drift.{service,timer}",
+            {"notifier-drift.service", "notifier-drift.timer"},
+        ),
+        (
+            "notifier-{drift,backup}.{service,timer}",
+            {
+                "notifier-drift.service",
+                "notifier-drift.timer",
+                "notifier-backup.service",
+                "notifier-backup.timer",
+            },
+        ),
+        ("notifier.service on :9000.", {"notifier.service"}),
+        (
+            "the notifier service, notifier.exe.xyz, notifier_dev, /srv/notifier/live, "
+            "99-notifier-memory.conf, co-gcs-notifier-backup",
+            set(),
+        ),
+    ],
+)
+def test_units_named_reads_every_form(text: str, named: set[str]):
+    """The tests below pass vacuously on any form this misses."""
+    assert _units_named(text) == named
+
+
+def test_descriptions_name_only_shipped_units(descriptions):
+    """The sweep units left in #83; `systemd-unit` named them until #247."""
+    gone = {
+        artifact: sorted(name for name in _units_named(text) if not _is_shipped(name))
+        for artifact, text in descriptions.items()
+    }
+    gone = {artifact: names for artifact, names in gone.items() if names}
+    assert not gone, f"{ARTIFACTS.name} names units deploy/ does not hold: {gone}"
+
+
+def test_systemd_unit_description_names_every_shipped_unit(descriptions):
+    """The other way round: drift (#223) and backup (#245) arrived unmentioned.
+
+    By full file name, so a description naming a service alone does not cover
+    its timer.
+    """
+    assert SHIPPED_UNITS, "no notifier* unit found in deploy/: this proves nothing"
+    missing = SHIPPED_UNITS - _units_named(descriptions["systemd-unit"])
+    assert not missing, f"the systemd-unit description leaves out {sorted(missing)}"
