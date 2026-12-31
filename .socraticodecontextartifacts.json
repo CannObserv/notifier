@@ -18,7 +18,7 @@
     {
       "name": "operational-runbook",
       "path": "./docs/COMMANDS.md",
-      "description": "Operational command reference \u2014 uv/pytest/ruff/alembic invocations, dev server vs systemd workflow, env loading, database migrations, the merge-then-deploy step, shipping by PR, cutting a release, SDK regeneration, and the tenant, channel and API-key scripts."
+      "description": "Operational command reference \u2014 uv/pytest/ruff/alembic invocations, dev server vs systemd workflow, env loading, database migrations, deploying merged code, shipping by PR, cutting a release, SDK regeneration, and the tenant, channel and API-key scripts."
     },
     {
       "name": "systemd-unit",
