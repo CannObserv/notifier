@@ -423,10 +423,13 @@ reach from source alone:
 | Artifact | Path | Why it is here |
 |---|---|---|
 | `database-schema` | `alembic/versions` | Alembic migrations are the authoritative schema — there is no checked-in DDL |
-| `deployment-architecture` | `docs/DEPLOYMENT.md` | systemd topology, ports, the two-env-file layout |
+| `deployment-architecture` | `docs/DEPLOYMENT.md` | systemd topology, ports, releases and the deploy, the three env files |
 | `operational-runbook` | `docs/COMMANDS.md` | every runnable command with flags |
 | `systemd-unit` | `deploy/` | every unit and host config file: runtime config and the memory reservation (`co-index`'s live in CannObserv/index, #90) |
 | `code-exploration` | `docs/SOCRATICODE.md` | this file — so `codebase_context_search` can answer questions about exploring the repo |
+
+Editing a description re-embeds its artifact too, though no search prints one:
+only `codebase_context` does (#247).
 
 **`.socraticodeignore` excludes all three skill trees.** This is the cohort default:
 `skills-vendor/`, `skills/` and `.claude/skills/`. Until #153 this repo kept

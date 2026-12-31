@@ -13,17 +13,17 @@
     {
       "name": "deployment-architecture",
       "path": "./docs/DEPLOYMENT.md",
-      "description": "Production deployment topology \u2014 its own VM since #43 (notifier.exe.xyz), not co-located with any consumer. Both endpoints bind this host's tailnet address alone: notifier.service on :9000 against the production database and notifier-dev.service on :9001 against notifier_dev, plus the two dead-man's-timer sweeps. Covers env file layout (/etc/notifier/.env vs the repo .env), the production-database opt-in, a pointer to the memory reservation this 3.8 GiB no-swap host needs (docs/reference/memory-reservation.md), and lifecycle commands."
+      "description": "Production deployment topology \u2014 its own VM since #43 (notifier.exe.xyz), not co-located with any consumer. Both endpoints bind this host's tailnet address alone: notifier.service on :9000 against the production database and notifier-dev.service on :9001 against notifier_dev. Each runs a release under /srv/notifier, a root-owned read-only build of one commit, never a checkout: scripts/deploy.sh builds it and switches the unit to it (#223). A deploy also migrates both databases and installs the units; host configs are installed by hand, and a deploy only compares them. Covers first-time setup, the env files (/etc/notifier/.env for production secrets, /etc/notifier/dev.env for DEV_DATABASE_URL, the repo .env for dev and agent shells) and every variable, the production-database opt-in, rollback and the other routine ops, the hourly drift check, and health checks. Points to docs/RECOVERY.md for the nightly backup and the restore (#245), and to docs/reference/memory-reservation.md for the reservation this 3.8 GiB no-swap host needs."
     },
     {
       "name": "operational-runbook",
       "path": "./docs/COMMANDS.md",
-      "description": "Operational command reference \u2014 uv/pytest/ruff/alembic invocations, dev server vs systemd workflow, env loading, and database migration procedures."
+      "description": "Operational command reference \u2014 uv/pytest/ruff/alembic invocations, dev server vs systemd workflow, env loading, database migrations, deploying merged code, shipping by PR, cutting a release, SDK regeneration, and the tenant, channel and API-key scripts."
     },
     {
       "name": "systemd-unit",
       "path": "./deploy",
-      "description": "systemd units and host config for the notifier service \u2014 notifier.service (production, :9000), notifier-dev.service (dev endpoint, :9001, notifier_dev), and the notifier-sweep{,-dev} timer/service pairs that run the dead-man's-timer sweep every 60s. Carries User, ExecStart, EnvironmentFile sources, restart bounds, which unit holds the production-database opt-in, and the memory reservation (MemoryLow/OOMScoreAdjust, the PostgreSQL floor and the system.slice / system-postgresql.slice grants that make every floor take effect, 99-notifier-memory.conf, earlyoom.default). Authoritative for runtime config."
+      "description": "systemd units and host config for the notifier service \u2014 notifier.service (production, :9000), notifier-dev.service (dev endpoint, :9001, notifier_dev), notifier-drift.{service,timer} (hourly: does live lag main in code that runs, #223) and notifier-backup.{service,timer} (nightly database dump to GCS, #245). Carries User, ExecStart, EnvironmentFile and LoadCredential sources, restart bounds, timer schedules, which unit holds the production-database opt-in, and the memory reservation (MemoryLow/OOMScoreAdjust, the PostgreSQL floor and the system.slice / system-postgresql.slice grants that make every floor take effect, 99-notifier-memory.conf, earlyoom.default). Also the host configs for apt pinning (apt-preferences.d), needrestart (needrestart.conf.d) and PID 1's log target (system.conf.d). Authoritative for runtime config."
     }
   ]
 }
