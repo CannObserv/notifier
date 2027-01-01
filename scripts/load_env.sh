@@ -1,3 +1,4 @@
+# shellcheck shell=bash  # sourced, so it has no shebang to say so
 # Source this; do not execute it:  . scripts/load_env.sh
 #
 # Loads /etc/notifier/.env (production secrets), /etc/notifier/dev.env
@@ -37,6 +38,7 @@ fi
 _notifier_load_env() {
   local _notifier_root=$1 _notifier_file _notifier_git
   local _notifier_etc="/etc/notifier/.env" _notifier_dev="/etc/notifier/dev.env"
+  # shellcheck disable=SC2034  # read by the load_env() the next line lifts
   local PRE_SHIP_ENV_NAMES=""   # the parser appends here; the ship gate's, not ours
   eval "$(sed -n '/^load_env() [{]/,/^[}]/p' "$_notifier_root/scripts/pre-ship.sh" 2>/dev/null)"
   if ! declare -F load_env > /dev/null; then

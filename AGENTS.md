@@ -20,7 +20,7 @@ Python ≥3.12, uv, pytest, ruff.
 
 ## Continuous Integration
 
-`.github/workflows/ci.yml` runs `merge-check`, `test`, and `migrations` (ruff
+`.github/workflows/ci.yml` runs `merge-check`, `test`, and `migrations` (lint
 included, #163) on push to main, PRs, manual dispatch and daily at 11:41 UTC. `sdk-staleness.yml` runs on
 all but the schedule when `src/api/**`, `scripts/dump_openapi.py`,
 `clients/python/**`, or the root `pyproject.toml`/`uv.lock` changes. `audit.yml` runs `uv audit`
@@ -28,9 +28,9 @@ over both locks daily, and on a push or PR that changes what it reads (#103, #16
 
 Never re-derive these from the YAML:
 
-- **`pre-commit` runs ruff plus `scripts/check_ruff_exclude.py`, never
-  pytest** (#126). A clean commit hook says nothing about correctness — only
-  the local gate (`scripts/pre-ship.sh`) and CI do.
+- **`pre-commit` runs ruff, `scripts/shellcheck.sh` and
+  `scripts/check_ruff_exclude.py`, never pytest** (#126, #246). A clean hook
+  isn't correctness — only the local gate (`scripts/pre-ship.sh`) and CI do.
 - **Skips and the CPython pin** — an attested PR head (#182), a tested-tree
   merge commit (#163), the one gate job `merge-check` (#228):
   [docs/CI.md](docs/CI.md#skip-rules-and-the-runner-pin). Push with `GH_TOKEN`
@@ -177,7 +177,7 @@ uv run pytest -m integration
 
 uv run ruff check .
 
-# Format (both gates below run at ship/review time — `--check` is the gate)
+# Format (`--check` is the gate)
 uv run ruff format .
 uv run ruff format --check .
 
@@ -219,7 +219,7 @@ channel](docs/reference/credential-audit.md)).
 - All UTC
 - ISO 8601: `YYYY-MM-DDTHH:MM:SS.ffffffZ` (timestamps), `YYYY-MM-DD` (dates)
 
-**Lint:** ruff `select` is the whole analysis gate between a commit and CI (`pre-commit` skips pytest), and `tests/ci/test_lint_selectors.py` asserts the list, since `ASYNC` finds nothing here and a clean run proves nothing. **`ASYNC210` matches blocking HTTP by *name*** — `client.get(...)` on an instance passes, so green lint is not proof no handler blocks. [Detail](docs/CI.md#lint-policy).
+**Lint:** shell findings are suppressed per line, with the reason. ruff `select` is Python's whole analysis gate; `tests/ci/test_lint_selectors.py` asserts the list, since `ASYNC` finds nothing here and a clean run proves nothing. **`ASYNC210` matches blocking HTTP by *name*** — `client.get(...)` on an instance passes, so green lint is not proof no handler blocks. [Detail](docs/CI.md#lint-policy).
 
 **Dependencies:** four rules, all asserted by `tests/ci/test_dependencies.py` — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#dependency-policy) before adding or bumping one
 

@@ -77,11 +77,13 @@ KEEP=3
 # the commit this release pins, never the checkout's own HEAD.
 build_extra() {
   local vendor=skills-vendor/gregoryfoster-skills pin
+  # shellcheck disable=SC2154  # sha: the core sets it
   pin="$(git -C "$SRC" rev-parse --verify "$sha:$vendor")"
   if ! git -C "$SRC/$vendor" cat-file -e "$pin^{commit}" 2>/dev/null; then
     note "build_extra: $SRC/$vendor has no commit $pin; run git submodule update --init there"
     return 1
   fi
+  # shellcheck disable=SC2154  # release: the core sets it
   mkdir -p "$release/$vendor"
   git -C "$SRC/$vendor" archive "$pin" skills/patching-hosts | tar -x -C "$release/$vendor"
 }
@@ -106,6 +108,7 @@ post_build_check() {
 # a scrubbed subshell, never argv, which any user's ps can read. /etc is read
 # beside UNIT_DIR, so the harness's host tree stands in for the host's.
 migrate() { # <target>
+  # shellcheck disable=SC2153  # UNIT_DIR is the core's, not a typo of UNITS_DIR
   local etc="${UNIT_DIR%/systemd/system}/notifier" file key url state=0
   local opt_in=""
   case "$1" in
@@ -141,6 +144,7 @@ migrate() { # <target>
     )
   }
   run_from_release -m src.core.schema_state || state=$?
+  # shellcheck disable=SC2154  # build: the core sets it
   case "$state" in
     0) note "migrate $1: schema current or ahead of $build; nothing to do" ;;
     3)

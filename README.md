@@ -8,7 +8,7 @@ Multi-tenant notifications service. Apprise-backed dispatcher with Jinja2 templa
 
 ```bash
 uv sync
-uv run pre-commit install   # once per clone — gates commits on ruff check + format
+uv run pre-commit install   # once per clone — gates commits on ruff and shellcheck
                             # note: no tests. Only CI runs the suite.
 
 # Load secrets, then migrate the dev database. Loading leaves DATABASE_URL on

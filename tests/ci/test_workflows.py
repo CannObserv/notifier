@@ -29,7 +29,7 @@ filed about. The rest are conditions a reader cannot see in the YAML:
   ``HEAD~1`` to compare against, and report green — a gate that has
   silently stopped being one (#50).
 * **A skip must rest on proof or on stated trust, never on silence (#163).**
-  ``migrations`` carries CI's ruff and never skips on attestation; ``test``
+  ``migrations`` carries CI's lint and never skips on attestation; ``test``
   and ``migrations`` skip on a merge commit only when ``merge-check``'s
   tested-tree rule found a passing PR run of the same tree, and a rule that
   failed or never ran leaves them running.
@@ -187,17 +187,19 @@ def test_ci_runs_merge_check_test_and_migrations_only(ci):
 
 def test_lint_names_its_own_failure(ci):
     """Separate, named steps in `migrations`, so a red run says whether it
-    was style, format or the migration chain without opening the log. In
-    `migrations`, not `test`, because `test` skips on an attested head and
-    `migrations` never does: CI's ruff stays proof there (#163)."""
-    ruff = {
+    was style, format, shell or the migration chain without opening the log.
+    In `migrations`, not `test`, because `test` skips on an attested head and
+    `migrations` never does: CI's lint stays proof there (#163). shellcheck
+    most of all: the local gate runs ruff and never it (#246)."""
+    lint = {
         step.get("name"): step["run"]
         for step in steps(ci["jobs"]["migrations"])
-        if "ruff" in step.get("run", "")
+        if re.search("ruff|shellcheck", step.get("run", ""))
     }
-    assert ruff == {
+    assert lint == {
         "ruff check": "uv run ruff check .",
         "ruff format --check": "uv run ruff format --check .",
+        "shellcheck": "scripts/shellcheck.sh",
     }
 
 
