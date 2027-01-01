@@ -5,14 +5,16 @@ it, so what it selects is what gets linted everywhere. Two ways it could go
 quiet are asserted here, since a run that lints nothing looks like a clean one:
 a script it never selects, and an exclusion that outlived its file.
 
-Behaviour is tested in throwaway repos, whose index holds exactly what the
-test says. ``UV_PROJECT`` points ``uv run`` back at this repo's locked
+Behaviour is tested in throwaway repos, each with its own copy of the script,
+since it lints the repo it sits in. Their index holds exactly what the test
+says, and the copy is not in it. ``UV_PROJECT`` points ``uv run`` back at this repo's locked
 shellcheck. CI's step is asserted in ``test_workflows.py``, beside ruff's.
 """
 
 import os
 import re
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -32,10 +34,11 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout
 
 
-def _lint(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def _lint(root: Path, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """Run ``root``'s own copy of the script, from ``root`` unless told otherwise."""
     return subprocess.run(
-        ("bash", str(SCRIPT), *args),
-        cwd=cwd,
+        ("bash", str(root / "scripts" / SCRIPT.name), *args),
+        cwd=cwd or root,
         env=os.environ | {"UV_PROJECT": str(REPO_ROOT)},
         capture_output=True,
         text=True,
@@ -58,9 +61,12 @@ def _excluded() -> list[str]:
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    _git(tmp_path, "init", "-q")
-    _stage(tmp_path, "clean.sh", CLEAN)
-    return tmp_path
+    root = tmp_path / "repo"
+    (root / "scripts").mkdir(parents=True)
+    shutil.copy(SCRIPT, root / "scripts")
+    _git(root, "init", "-q")
+    _stage(root, "clean.sh", CLEAN)
+    return root
 
 
 def test_this_tree_is_clean():
@@ -79,7 +85,17 @@ def test_a_finding_in_a_new_script_fails(repo):
 def test_the_whole_tree_is_linted_from_a_subdirectory(repo):
     _stage(repo, "new.sh", PLANTED)
     (repo / "sub").mkdir()
-    assert _lint(repo / "sub").returncode == 1
+    assert _lint(repo, cwd=repo / "sub").returncode == 1
+
+
+def test_another_repos_directory_does_not_redirect_it(repo, tmp_path):
+    """Run from inside a submodule, it must not report on that repo instead."""
+    _stage(repo, "new.sh", PLANTED)
+    other = tmp_path / "other"
+    other.mkdir()
+    _git(other, "init", "-q")
+    _stage(other, "clean.sh", CLEAN)
+    assert _lint(repo, cwd=other).returncode == 1
 
 
 def test_a_vendored_copy_is_skipped(repo):

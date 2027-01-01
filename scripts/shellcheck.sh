@@ -40,7 +40,7 @@ if [[ $# -gt 1 || "${1:---list}" != --list ]]; then
   exit 2
 fi
 
-cd "$(git rev-parse --show-toplevel)"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."  # its own repo, whatever the caller's
 
 scripts=()
 while IFS= read -r -d '' entry; do # <mode> <object> <stage>TAB<path>
