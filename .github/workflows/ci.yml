@@ -3,7 +3,8 @@
 # the suite: `.github/workflows/` held one PR-triggered workflow, and this
 # repo commits straight to main, so it had never executed once (#27).
 #
-# `pre-commit` is not a substitute — it runs ruff and nothing else.
+# `pre-commit` is not a substitute — it runs ruff, shellcheck and a check of
+# ruff's config, never a test.
 #
 # The local-gate attestation (#182, gregoryfoster/skills#688). With
 # .skills/attest-local-gate committed as `on`, shipping-work's push.sh runs
@@ -17,7 +18,8 @@
 #
 # Never skipped on attestation: `migrations`, which the local gate never
 # runs (it runs ruff and pytest; conftest builds schema with create_all), and
-# which carries CI's ruff since #163, so lint stays proof on an attested head.
+# which carries CI's lint: ruff since #163, and shellcheck (#246), which the
+# local gate never runs. So lint stays proof on an attested head.
 # Nor is `test` skipped for a schedule, a manual run, a tag, a bot's PR or a
 # fork's.
 #
@@ -49,7 +51,7 @@
 # each deliberate:
 # - Three jobs, not one `test`. `migrations` keeps its own empty database
 #   (see that job). Lint folds into `migrations`, not `test`: `test` skips on
-#   an attested head, so ruff there would be trust.
+#   an attested head, so lint there would be trust.
 # - `merge-check` runs on every event, not on a push alone, and also reads
 #   `gate/local` (#182). So it concludes success on a pull request, where the
 #   template's is skipped; ci_tested.sh and the core accept either there.
@@ -237,7 +239,7 @@ jobs:
     # builds schema with Base.metadata.create_all, so a broken migration chain
     # never surfaces in pytest — it surfaces on deploy. The local gate never
     # runs alembic either, so an attestation never skips this job (#182).
-    # It also runs CI's ruff (#163): never skipped on attestation, so lint is
+    # It also runs CI's lint (#163, #246): never skipped on attestation, so lint is
     # proof on every head. Skipped only for a tested tree, whose PR run ran
     # all of this on the same tree. `!cancelled()`: a failed merge-check runs
     # it.
@@ -261,12 +263,16 @@ jobs:
           enable-cache: true
       - name: Install dependencies
         run: uv sync --locked
-      # Two steps, not one: a red run should say whether it was a lint
+      # A step each, not one: a red run should say whether it was a lint
       # violation or a formatting one without anyone opening the log.
       - name: ruff check
         run: uv run ruff check .
       - name: ruff format --check
         run: uv run ruff format --check .
+      # The pre-commit hook's script. Only clones that installed the hook run
+      # it there, and the ship gate never does (#246).
+      - name: shellcheck
+        run: scripts/shellcheck.sh
       # Deliberately its own database, and empty. Reusing the test job's would
       # work until create_all ran first, then fail `upgrade head` on "relation
       # already exists".

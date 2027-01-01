@@ -2,7 +2,7 @@
 
 The detail behind [AGENTS.md § Continuous Integration](../AGENTS.md#continuous-integration):
 which runs skip which jobs and why, where the jobs' Postgres comes from, and the
-lint policy CI's ruff step enforces.
+lint policy CI's ruff and shellcheck steps enforce.
 The attestation's commands are in [COMMANDS.md](COMMANDS.md#shipping-the-local-gate-attestation-182).
 
 ## Skip rules and the runner pin
@@ -12,7 +12,7 @@ The attestation's commands are in [COMMANDS.md](COMMANDS.md#shipping-the-local-g
   the exact tree, pushes the branch and posts `gate/local` = success; `ci.yml`'s
   `merge-check` job reads it on the PR head. The merge commit on main is unattested,
   so `test` runs there. `migrations` (the gate never runs alembic; it carries
-  CI's ruff) and every schedule, manual, bot or fork run never skip on it. `gate/local` is trust,
+  CI's lint) and every schedule, manual, bot or fork run never skip on it. `gate/local` is trust,
   not proof — never a required status alone. Push with `GH_TOKEN` exported (`. scripts/load_env.sh`), else the write is refused and
   CI runs in full. Turn it off by committing `off`.
 - **A merge commit whose tree a passing PR run tested skips `test` and
@@ -76,15 +76,35 @@ workflow or pulled by the script, that resolves to Docker Hub.
 
 ## Lint policy
 
-`[tool.ruff.lint] select` is the entire static-analysis surface between a
-commit and CI: `pre-commit` runs ruff and never pytest, and CI's `migrations`
-job runs the same two ruff commands (the `lint` job until #163). The hook's one non-ruff entry,
+Two linters are the entire static-analysis surface between a commit and CI:
+ruff for Python, shellcheck for shell (#246). `pre-commit` runs both and never
+pytest, and CI's `migrations` job runs the same commands (ruff's in the `lint`
+job until #163). The ship gate, `scripts/pre-ship.sh`, runs ruff alone, so a
+clone without the hook first hears of a shell finding from CI. The last hook,
 `scripts/check_ruff_exclude.py`, checks ruff's *config* against the git index
-rather than analysing code (#126). A family dropped from that list stops
+rather than analysing code (#126).
+
+**shellcheck** (#246). `scripts/shellcheck.sh` is the one entry point, for the
+hook, CI and `reviewing-code` alike. It lints every tracked `*.sh` file, so a
+new script is linted from its first commit, except:
+
+- **symlinks:** they point into `skills-vendor/` and dangle in CI;
+- **vendored copies,** listed in its `EXCLUDED`: never edited here, so a finding
+  in one belongs upstream. Installing another copy means adding it there.
+
+A shell script without the `.sh` suffix is not linted; there is none today.
+
+To suppress a finding, put the directive on its own line above the code, with
+the reason after it: `# shellcheck disable=SC2154  # build: the core sets it`.
+In a `case`, it goes above the `case`, never above a branch (SC1124). A
+`.shellcheckrc` does nothing (`--norc`): a code disabled everywhere hides the
+next real finding, and one in a home directory would pass here and fail in CI.
+
+**ruff's families.** `[tool.ruff.lint] select` is the whole of its analysis. A family dropped from that list stops
 checking without failing anything, so `tests/ci/test_lint_selectors.py`
 asserts the list by name.
 
-**That entry, `ruff-exclude-symlinks`,** runs on a commit that stages a symlink or a TOML file. A file symlink into
+**The config hook, `ruff-exclude-symlinks`,** runs on a commit that stages a symlink or a TOML file. A file symlink into
 `skills-vendor/` resolves locally and dangles in CI, so ruff passes here on
 exactly the commit that turns CI's ruff red on main (#45, #124); the script
 reads the git index instead and refuses it, naming the `extend-exclude` entry

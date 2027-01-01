@@ -141,24 +141,24 @@ uv run pytest --no-cov                 # skip coverage
 uv run ruff check .                    # lint
 uv run ruff format .                   # format
 uv run ruff format --check .           # format gate (CI's migrations job + pre-ship.sh)
+scripts/shellcheck.sh                  # shell lint; --list prints what it lints
 ```
 
 ## Lint & format gates
 
-`ruff check` and `ruff format --check` run as separate steps in CI's
-`migrations` job (the `lint` job until #163), again in `pre-ship.sh` before pytest, and are wired into pre-commit — so
-a plain `git commit` enforces them locally too:
+`ruff check`, `ruff format --check` and `scripts/shellcheck.sh` are steps in
+CI's `migrations` job and pre-commit hooks. `pre-ship.sh` runs the ruff two
+alone ([CI.md](CI.md#lint-policy)).
 
 ```bash
 uv run pre-commit install              # one-time, per clone
 uv run pre-commit run --all-files      # run every hook over the whole repo
 git commit --no-verify                 # escape hatch — gates still fail at ship time
-uv run python scripts/check_ruff_exclude.py   # the third hook: exit 1 names each unexcluded link (CI.md)
+uv run python scripts/check_ruff_exclude.py   # the fourth hook: exit 1 names each unexcluded link (CI.md)
 ```
 
-The hooks shell out to `uv run ruff`, so they use the exact ruff pinned in
-`uv.lock` — the same binary CI installs with `uv sync --locked`. No version
-skew. Note the hooks stop there: **pre-commit runs no tests**. The suite runs
+The hooks run the ruff and shellcheck pinned in `uv.lock`, as CI does.
+**pre-commit runs no tests**. The suite runs
 in CI, and in the ship gate, `scripts/pre-ship.sh`. That file is a thin wrapper.
 It loads both env files and execs the vendored gate in the
 `shipping-work` skill, which runs ruff, an import check and pytest (#153, #162).
@@ -223,7 +223,7 @@ GATE_STAMP=off bash skills/shipping-work/scripts/push.sh  # force a fresh gate r
 `ci.yml`'s `merge-check` job reads that status on the PR head, and `test` is
 skipped for an attested one. The merge commit on `main` is a new, unattested
 SHA, so `test` runs there — unless an unattested PR run already passed on its
-tree (below). `migrations`, which carries CI's ruff, never skips on
+tree (below). `migrations`, which carries CI's lint, never skips on
 attestation, and `test` runs on the daily schedule, a manual run, a tag, a
 bot's PR or a fork's.
 `gate/local` is trust, not proof: anyone with push access can post it, so it is
