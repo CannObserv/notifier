@@ -101,9 +101,9 @@ In a `case`, it goes above the `case`, never above a branch (SC1124). A
 `.shellcheckrc` does nothing (`--norc`): a code disabled everywhere hides the
 next real finding, and one in a home directory would pass here and fail in CI.
 
-**ruff's families.** `[tool.ruff.lint] select` is the whole of its analysis. A family dropped from that list stops
-checking without failing anything, so `tests/ci/test_lint_selectors.py`
-asserts the list by name.
+**ruff's families.** `[tool.ruff.lint] select` is the whole of its analysis. A
+family dropped from that list stops checking without failing anything, so
+`tests/ci/test_lint_selectors.py` asserts the list by name.
 
 **The config hook, `ruff-exclude-symlinks`,** runs on a commit that stages a symlink or a TOML file. A file symlink into
 `skills-vendor/` resolves locally and dangles in CI, so ruff passes here on
