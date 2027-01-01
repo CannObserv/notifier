@@ -35,10 +35,13 @@ is_excluded() { # <path>
   return 1
 }
 
-if [[ $# -gt 1 || "${1:---list}" != --list ]]; then
-  echo "usage: scripts/shellcheck.sh [--list]; it lints the whole tree, never one path" >&2
-  exit 2
-fi
+case "$*" in
+  '' | --list) ;;
+  *)
+    echo "usage: scripts/shellcheck.sh [--list]; it lints the whole tree, never one path" >&2
+    exit 2
+    ;;
+esac
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."  # its own repo, whatever the caller's
 
