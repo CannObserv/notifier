@@ -153,7 +153,7 @@ alone ([CI.md](CI.md#lint-policy)).
 ```bash
 uv run pre-commit install              # one-time, per clone
 uv run pre-commit run --all-files      # run every hook over the whole repo
-git commit --no-verify                 # escape hatch — gates still fail at ship time
+git commit --no-verify                 # escape hatch — CI still runs every gate
 uv run python scripts/check_ruff_exclude.py   # the fourth hook: exit 1 names each unexcluded link (CI.md)
 ```
 
