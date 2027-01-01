@@ -149,6 +149,19 @@ def test_every_tracked_script_is_linted_a_link_or_excluded():
     assert "scripts/shellcheck.sh" in listed.stdout.splitlines()
 
 
+def test_no_shell_script_hides_without_the_suffix():
+    """The script selects by ``.sh``, so one without it would never be linted."""
+    entries = _git(REPO_ROOT, "ls-files", "-s", "-z").split("\0")
+    regular = [e.split("\t", 1)[1] for e in entries if e.startswith("100")]
+    hidden = []
+    for path in regular:
+        with (REPO_ROOT / path).open("rb") as file:
+            shebang = file.readline()
+        if re.match(rb"#!.*\b(ba|da|k)?sh\b", shebang) and not path.endswith(".sh"):
+            hidden.append(path)
+    assert hidden == [], "name each with a .sh suffix, so scripts/shellcheck.sh lints it"
+
+
 def test_no_exclusion_is_stale():
     """One whose file is gone would hide whatever lands at that path next."""
     tracked = set(_git(REPO_ROOT, "ls-files", "-z").split("\0"))

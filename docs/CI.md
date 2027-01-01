@@ -92,7 +92,8 @@ new script is linted from its first commit, except:
 - **vendored copies,** listed in its `EXCLUDED`: never edited here, so a finding
   in one belongs upstream. Installing another copy means adding it there.
 
-A shell script without the `.sh` suffix is not linted; there is none today.
+It selects by suffix, so `tests/ci/test_shellcheck.py` fails on a shell script
+without `.sh`.
 
 To suppress a finding, put the directive on its own line above the code, with
 the reason after it: `# shellcheck disable=SC2154  # build: the core sets it`.
